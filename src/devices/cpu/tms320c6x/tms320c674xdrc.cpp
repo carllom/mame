@@ -418,6 +418,13 @@ struct tms320c674x_device::drc_funcs
 		}
 	}
 
+	static void mpydp(tms320c674x_device &cpu)
+	{
+		u64 const v = cpu.mpydp(cpu.m_core->drc_mpydp);
+		cpu.m_core->drc_late[0] = u32(v);
+		cpu.m_core->drc_late[1] = u32(v >> 32);
+	}
+
 	static void poll_irq(tms320c674x_device &cpu)
 	{
 		// nothing changes until something sets irq_poll again
@@ -2290,21 +2297,43 @@ bool tms320c674x_device::drc_insn(drcuml_block &block, drc_compiler &c, drc_pack
 		UML_MOV(block, drc_dest(block, c, p, d, 3), I0);
 		break;
 
-	case dasm::OP_ADDDP: case dasm::OP_SUBDP: case dasm::OP_MPYDP:
-		// the high words are read on E2 (MPYDP: src1 on E3)
-		drc_dp_in_late(block, c, I0, i.a, 0, (i.op == dasm::OP_MPYDP) ? 2 : 1);
+	case dasm::OP_ADDDP: case dasm::OP_SUBDP:
+		// the high words are read on E2
+		drc_dp_in_late(block, c, I0, i.a, 0, 1);
 		drc_dp_in_late(block, c, I1, i.b, 0, 1);
 		UML_FDCOPYI(block, F0, I0);
 		UML_FDCOPYI(block, F1, I1);
 		if (i.op == dasm::OP_ADDDP)
 			UML_FDADD(block, F0, F0, F1);
-		else if (i.op == dasm::OP_SUBDP)
-			UML_FDSUB(block, F0, F0, F1);
 		else
-			UML_FDMUL(block, F0, F0, F1);
+			UML_FDSUB(block, F0, F0, F1);
 		UML_ICOPYFD(block, I0, F0);
 		drc_dp_out(block, I0);
-		drc_dest_dp(block, c, p, d, (i.op == dasm::OP_MPYDP) ? 9 : 6, I0);
+		drc_dest_dp(block, c, p, d, 6, I0);
+		break;
+
+	case dasm::OP_MPYDP:
+		if (c.late_write(i.a & ~1U, 1) || c.late_write(i.b & ~1U, 2) || c.late_write(i.a | 1U, 3) || c.late_write(i.b | 1U, 3))
+		{
+			// the operand words are read over E1..E4 (see mpydp)
+			u32 const a = i.a & ~1U, b = i.b & ~1U;
+			u32 const reg[8] = { a, b, a, b | 1U, a | 1U, b, a | 1U, b | 1U };
+			for (u32 n = 0; n < 8; n++)
+				drc_late_read(block, c, reg[n], n / 2, &m_core->drc_mpydp[n]);
+			UML_CALLC(block, &drc_funcs::mpydp, this);
+			UML_DMOV(block, I0, uml::mem(&m_core->drc_late[0]));
+		}
+		else
+		{
+			drc_dp_in(block, I0, i.a);
+			drc_dp_in(block, I1, i.b);
+			UML_FDCOPYI(block, F0, I0);
+			UML_FDCOPYI(block, F1, I1);
+			UML_FDMUL(block, F0, F0, F1);
+			UML_ICOPYFD(block, I0, F0);
+			drc_dp_out(block, I0);
+		}
+		drc_dest_dp(block, c, p, d, 9, I0);
 		break;
 
 	case dasm::OP_MPYSPDP:
