@@ -1047,6 +1047,49 @@ u64 tms320c674x_device::dp_result(double value)
 	return v;
 }
 
+// MPYDP forms one partial product per cycle and reads the operand words each
+// one needs in that cycle: E1 src1_l x src2_l, E2 src1_l x src2_h, E3 src1_h
+// x src2_l, E4 src1_h x src2_h.  w holds the words in that order, so a write
+// landing during E1..E4 only reaches the later partial products.
+u64 tms320c674x_device::mpydp(u32 const (&w)[8])
+{
+	if ((w[0] == w[2]) && (w[1] == w[5]) && (w[3] == w[7]) && (w[4] == w[6]))
+		return dp_result(dp_in((u64(w[6]) << 32) | w[0]) * dp_in((u64(w[7]) << 32) | w[1]));
+
+	// signs and exponents come with the last high words
+	u32 const ea = BIT(w[6], 20, 11), eb = BIT(w[7], 20, 11);
+	if (!ea || !eb || (ea == 0x7ff) || (eb == 0x7ff))
+		return dp_result(dp_in((u64(w[6]) << 32) | w[2]) * dp_in((u64(w[7]) << 32) | w[5]));
+
+	// sum the partial products of the 53-bit mantissas into hi:lo
+	auto const mant_h = [] (u32 h) { return u64(BIT(h, 0, 20) | (1U << 20)); };
+	u64 const mid = (u64(w[2]) * mant_h(w[3])) + (mant_h(w[4]) * w[5]);
+	u64 hi = mant_h(w[6]) * mant_h(w[7]);
+	u64 lo = u64(w[0]) * w[1];
+	lo += mid << 32;
+	hi += (mid >> 32) + ((lo < (mid << 32)) ? 1 : 0);
+
+	// round to nearest even
+	u32 const shift = BIT(hi, 41) ? 53 : 52;
+	u64 mant = (hi << (64 - shift)) | (lo >> shift);
+	u64 const rest = lo & make_bitmask<u64>(shift), half = u64(1) << (shift - 1);
+	if ((rest > half) || ((rest == half) && BIT(mant, 0)))
+		mant++;
+	s32 exp = s32(ea + eb) - 1023 + s32(shift - 52);
+	if (BIT(mant, 53))
+	{
+		mant >>= 1;
+		exp++;
+	}
+
+	u64 const sign = u64(BIT(w[6] ^ w[7], 31)) << 63;
+	if (exp >= 0x7ff)
+		return sign | 0x7ff0'0000'0000'0000U;
+	if (exp <= 0)
+		return sign; // denormal results become zero
+	return sign | (u64(exp) << 52) | (mant & make_bitmask<u64>(52));
+}
+
 
 //**************************************************************************
 //  INSTRUCTIONS
@@ -1634,7 +1677,15 @@ void tms320c674x_device::execute(insn const &i, u32 pce1, u32 next_pc)
 	case dasm::OP_MPYSP: write(d, sp_result(sp_in(src_a(i)) * sp_in(src_b(i))), 3); break;
 	case dasm::OP_ADDDP: write_dp(d, dp_result(dp_in(late_pair(i.a, 0, 1)) + dp_in(late_pair(i.b, 0, 1))), 6); break;
 	case dasm::OP_SUBDP: write_dp(d, dp_result(dp_in(late_pair(i.a, 0, 1)) - dp_in(late_pair(i.b, 0, 1))), 6); break;
-	case dasm::OP_MPYDP: write_dp(d, dp_result(dp_in(late_pair(i.a, 0, 2)) * dp_in(late_pair(i.b, 0, 1))), 9); break;
+	case dasm::OP_MPYDP:
+		{
+			u32 const a = i.a & ~1U, b = i.b & ~1U;
+			u32 const w[8] = {
+					late_read(a, 0), late_read(b, 0), late_read(a, 1), late_read(b | 1, 1),
+					late_read(a | 1, 2), late_read(b, 2), late_read(a | 1, 3), late_read(b | 1, 3) };
+			write_dp(d, mpydp(w), 9);
+		}
+		break;
 	case dasm::OP_MPYSPDP: write_dp(d, dp_result(double(sp_in(src_a(i))) * dp_in(late_pair(i.b, 0, 1))), 6); break;
 	case dasm::OP_MPYSP2DP: write_dp(d, dp_result(double(sp_in(src_a(i))) * double(sp_in(src_b(i)))), 4); break;
 	case dasm::OP_ABSSP: write(d, sp_result(std::fabs(sp_in(m_core->r[i.b])))); break;

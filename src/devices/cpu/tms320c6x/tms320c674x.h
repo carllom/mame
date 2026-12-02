@@ -171,6 +171,7 @@ private:
 		u32 drc_tmp[DRC_TEMPS] = { };   // results waiting for the end of their delay slots
 		u32 drc_pred[DRC_TEMPS] = { };  // instruction conditions
 		alignas(8) u32 drc_late[2] = { }; // a register pair read after E1
+		u32 drc_mpydp[8] = { };         // MPYDP operand words, as mpydp() takes them
 		u32 drc_lb_hist = 0;            // SPLOOP condition history in a compiled loop
 		u32 drc_shuffle[256] = { };     // for moving values between loop states
 	};
@@ -371,6 +372,7 @@ private:
 	// floating point
 	u32 sp_result(float value);
 	u64 dp_result(double value);
+	u64 mpydp(u32 const (&w)[8]);
 	static float sp_in(u32 value);
 	static double dp_in(u64 value);
 
