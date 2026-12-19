@@ -12,6 +12,8 @@
 
     References:
     - SPRUFE8B: TMS320C674x DSP CPU and Instruction Set Reference Guide
+    - SPRA686: Reed Solomon Decoder: TMS320C64x Implementation (GMPY4 with
+      fields smaller than GF(256))
 
     The core steps one cycle at a time. Each cycle runs one execute packet
     from program memory (or a cycle of a multi-cycle NOP) together with any
@@ -21,11 +23,11 @@
     effect after their five delay slots.
 
     TODO:
-    - instructions not used by the firmware seen so far (logged when hit)
     - floating-point rounding modes, FADCR/FAUCR/FMCR flags
     - circular addressing for the ADDA and SUBA instructions
     - SPLOOP reload with RILC = 0 (a skipped invocation)
-    - exceptions, supervisor and user modes
+    - SSR saturation flags
+    - exceptions (SWE and SWENR are logged), supervisor and user modes
     - pipeline stalls and memory wait states
 
 ***************************************************************************/
@@ -314,6 +316,9 @@ void tms320c674x_device::device_reset()
 	m_core->tsr = 0;
 	m_core->itsr = 0;
 	m_core->ntsr = 0;
+	m_core->gfpgfr = 0x0700'001d; // GF(256), x^8 + x^4 + x^3 + x^2 + 1
+	m_core->gplya = 0;
+	m_core->gplyb = 0;
 	m_tsc_running = false;
 
 	std::fill(std::begin(m_core->wb_count), std::end(m_core->wb_count), 0);
@@ -901,7 +906,7 @@ void tms320c674x_device::write_control(u32 crlo, u32 value)
 	case 0x15: m_core->ssr = value; break;
 	case 0x16: m_core->gplya = value; break;
 	case 0x17: m_core->gplyb = value; break;
-	case 0x18: m_core->gfpgfr = value; break;
+	case 0x18: m_core->gfpgfr = value & 0x0700'00ff; break;
 	case 0x1a:
 		m_core->tsr = (m_core->tsr & ~0x1fU) | (value & 0x1e);
 		m_core->csr = (m_core->csr & ~1U) | (value & 1);
@@ -1153,6 +1158,26 @@ u32 norm32(u32 v)
 {
 	u32 const x = v ^ u32(s32(v) >> 31);
 	return std::countl_zero(x) - 1;
+}
+
+// sum of the products of the signed halfwords
+s64 dot2(u32 a, u32 b) { return s64(shi16(a) * shi16(b)) + (slo16(a) * slo16(b)); }
+
+// round to the upper halfword
+u32 round_hi16(s64 v, bool &sat) { return hi16(saturate32(v + 0x8000, sat)); }
+
+// Galois field multiply by the given number of bits of b, starting from bit top;
+// poly is added when a bit is shifted out of msb
+u32 gf_multiply(u32 a, u32 b, u32 top, u32 bits, u32 msb, u32 poly)
+{
+	u32 r = 0;
+	for (u32 n = 0; n < bits; n++)
+	{
+		r = (r << 1) ^ (BIT(r, msb) ? poly : 0);
+		if (BIT(b, top - n))
+			r ^= a;
+	}
+	return r;
 }
 
 } // anonymous namespace
@@ -1535,6 +1560,33 @@ void tms320c674x_device::execute(insn const &i, u32 pce1, u32 next_pc)
 			write(d, r, 1);
 		}
 		break;
+	case dasm::OP_SHFL:
+		{
+			u32 const v = m_core->r[i.b];
+			u32 r = 0;
+			for (u32 n = 0; n < 16; n++)
+				r |= (BIT(v, n) << (n * 2)) | (BIT(v, n + 16) << (n * 2 + 1));
+			write(d, r, 1);
+		}
+		break;
+	case dasm::OP_DEAL:
+		{
+			u32 const v = m_core->r[i.b];
+			u32 r = 0;
+			for (u32 n = 0; n < 16; n++)
+				r |= (BIT(v, n * 2) << n) | (BIT(v, n * 2 + 1) << (n + 16));
+			write(d, r, 1);
+		}
+		break;
+	case dasm::OP_SHFL3:
+		{
+			u32 const a = src_a(i), b = src_b(i);
+			u64 r = 0;
+			for (u32 n = 0; n < 16; n++)
+				r |= u64(BIT(b, n) | (BIT(a, n) << 1) | (BIT(a, n + 16) << 2)) << (n * 3);
+			write_pair(d, r);
+		}
+		break;
 	case dasm::OP_XPND2:
 		write(d, (BIT(m_core->r[i.b], 1) ? 0xffff'0000 : 0) | (BIT(m_core->r[i.b], 0) ? 0x0000'ffff : 0), 1);
 		break;
@@ -1555,9 +1607,28 @@ void tms320c674x_device::execute(insn const &i, u32 pce1, u32 next_pc)
 		write(d | 1, lanes16(src_a(i), src_b(i), [] (u32 x, u32 y) { return x + y; }));
 		write(d & ~1U, lanes16(src_a(i), src_b(i), [] (u32 x, u32 y) { return x - y; }));
 		break;
+	case dasm::OP_SADDSUB:
+		write(d | 1, saturate32(s64(s32(src_a(i))) + s32(src_b(i)), sat));
+		write(d & ~1U, saturate32(s64(s32(src_a(i))) - s32(src_b(i)), sat));
+		break;
+	case dasm::OP_SADDSUB2: // doesn't set SAT
+		write(d | 1, lanes16(src_a(i), src_b(i), [] (u32 x, u32 y) { return u32(sat16(s16(x) + s16(y))); }));
+		write(d & ~1U, lanes16(src_a(i), src_b(i), [] (u32 x, u32 y) { return u32(sat16(s16(x) - s16(y))); }));
+		break;
 	case dasm::OP_DPACK2:
 		write(d | 1, (hi16(src_a(i)) << 16) | hi16(src_b(i)));
 		write(d & ~1U, (lo16(src_a(i)) << 16) | lo16(src_b(i)));
+		break;
+	case dasm::OP_DPACKX2:
+		write(d | 1, (lo16(src_b(i)) << 16) | hi16(src_a(i)));
+		write(d & ~1U, (lo16(src_a(i)) << 16) | hi16(src_b(i)));
+		break;
+	case dasm::OP_RPACK2:
+		{
+			u32 const a = saturate32(s64(s32(src_a(i))) << 1, sat);
+			u32 const b = saturate32(s64(s32(src_b(i))) << 1, sat);
+			write(d, (hi16(a) << 16) | hi16(b));
+		}
 		break;
 
 	// multiplies
@@ -1623,6 +1694,32 @@ void tms320c674x_device::execute(insn const &i, u32 pce1, u32 next_pc)
 	case dasm::OP_MPY2:
 		write_pair(d, (u64(u32(shi16(src_a(i)) * shi16(src_b(i)))) << 32) | u32(slo16(src_a(i)) * slo16(src_b(i))), 3);
 		break;
+	case dasm::OP_SMPY2:
+		write(d | 1, saturate32(s64(shi16(src_a(i)) * shi16(src_b(i))) << 1, sat), 3);
+		write(d & ~1U, saturate32(s64(slo16(src_a(i)) * slo16(src_b(i))) << 1, sat), 3);
+		break;
+	case dasm::OP_MPY2IR:
+		write(d | 1, saturate32((s64(shi16(src_a(i))) * s32(src_b(i)) + 0x4000) >> 15, sat), 3);
+		write(d & ~1U, saturate32((s64(slo16(src_a(i))) * s32(src_b(i)) + 0x4000) >> 15, sat), 3);
+		break;
+	case dasm::OP_CMPY: case dasm::OP_CMPYR: case dasm::OP_CMPYR1:
+		{
+			// the upper halfwords are the real parts
+			u32 const a = src_a(i), b = src_b(i);
+			s64 const re = s64(shi16(a) * shi16(b)) - (slo16(a) * slo16(b));
+			s64 const im = s64(shi16(a) * slo16(b)) + (slo16(a) * shi16(b));
+			if (i.op == dasm::OP_CMPY)
+			{
+				write(d | 1, saturate32(re, sat), 3);
+				write(d & ~1U, saturate32(im, sat), 3);
+			}
+			else
+			{
+				u32 const shift = (i.op == dasm::OP_CMPYR1) ? 1 : 0;
+				write(d, (round_hi16(re << shift, sat) << 16) | round_hi16(im << shift, sat), 3);
+			}
+		}
+		break;
 	case dasm::OP_MPYU4: case dasm::OP_MPYSU4:
 		{
 			u32 const a = src_a(i), b = src_b(i);
@@ -1654,6 +1751,45 @@ void tms320c674x_device::execute(insn const &i, u32 pce1, u32 next_pc)
 				r += x * s32((b >> (n * 8)) & 0xff);
 			}
 			write(d, r, 3);
+		}
+		break;
+	case dasm::OP_DDOTP4:
+		{
+			u32 const a = src_a(i), b = src_b(i);
+			write(d | 1, shi16(a) * s8(b >> 24) + slo16(a) * s8(b >> 16), 3);
+			write(d & ~1U, shi16(a) * s8(b >> 8) + slo16(a) * s8(b), 3);
+		}
+		break;
+	case dasm::OP_DDOTPH2: case dasm::OP_DDOTPH2R:
+	case dasm::OP_DDOTPL2: case dasm::OP_DDOTPL2R:
+		{
+			// two of the three overlapping words in the source pair
+			u64 const a = pair(i.a);
+			u32 const b = src_b(i);
+			u32 const low = ((i.op == dasm::OP_DDOTPH2) || (i.op == dasm::OP_DDOTPH2R)) ? 16 : 0;
+			s64 const odd = dot2(u32(a >> (low + 16)), b);
+			s64 const even = dot2(u32(a >> low), b);
+			if ((i.op == dasm::OP_DDOTPH2) || (i.op == dasm::OP_DDOTPL2))
+			{
+				write(d | 1, saturate32(odd, sat), 3);
+				write(d & ~1U, saturate32(even, sat), 3);
+			}
+			else
+				write(d, (round_hi16(odd, sat) << 16) | round_hi16(even, sat), 3);
+		}
+		break;
+	case dasm::OP_GMPY:
+		write(d, gf_multiply(src_a(i), src_b(i), 8, 9, 31, (i.unit == dasm::UNIT_M2) ? m_core->gplyb : m_core->gplya), 3);
+		break;
+	case dasm::OP_XORMPY:
+		write(d, gf_multiply(src_a(i), src_b(i), 8, 9, 31, 0), 3);
+		break;
+	case dasm::OP_GMPY4:
+		{
+			// elements of fields smaller than GF(256) are left-justified, and so is the polynomial
+			u32 const bits = BIT(m_core->gfpgfr, 24, 3) + 1;
+			u32 const poly = BIT(m_core->gfpgfr, 0, 8);
+			write(d, lanes8(src_a(i), src_b(i), [bits, poly] (u32 x, u32 y) { return gf_multiply(x, y, 7, bits, 7, poly); }), 3);
 		}
 		break;
 	case dasm::OP_SSHVL: case dasm::OP_SSHVR:

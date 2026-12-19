@@ -184,7 +184,7 @@ const table_entry M_EXT_TABLE[] =
 // .M unit extended nonconditional, op in bits 10:6
 const table_entry M_NC_TABLE[] =
 {
-	E(0x0a, CMPY, RR, PD), E(0x0b, CMPYR, RR, 0), E(0x0c, CMPYR1, RR, 0), E(0x18, DDOTP4, RR, PA | PD),
+	E(0x0a, CMPY, RR, PD), E(0x0b, CMPYR, RR, 0), E(0x0c, CMPYR1, RR, 0), E(0x18, DDOTP4, RR, PD),
 	E(0x17, DDOTPH2, RR, PA | PD), E(0x15, DDOTPH2R, RR, PA), E(0x16, DDOTPL2, RR, PA | PD), E(0x14, DDOTPL2R, RR, PA),
 	E(0x1f, GMPY, RR, 0), E(0x0f, MPY2IR, RR, PD), E(0x19, SMPY32, RR, 0), E(0x1b, XORMPY, RR, 0)
 };
