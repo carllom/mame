@@ -173,6 +173,7 @@ private:
 		alignas(8) u32 drc_late[2] = { }; // a register pair read after E1
 		u32 drc_mpydp[8] = { };         // MPYDP operand words, as mpydp() takes them
 		u32 drc_lb_hist = 0;            // SPLOOP condition history in a compiled loop
+		u32 drc_resume = 0;             // where to carry on in a compiled loop
 		u32 drc_shuffle[256] = { };     // for moving values between loop states
 	};
 
@@ -308,6 +309,8 @@ private:
 	struct drc_pending;
 	struct drc_flight;
 	struct drc_exit;
+	struct drc_code_pages;
+	struct drc_suspend;
 	struct drc_call;
 	struct drc_address_call;
 	struct drc_drain;
@@ -325,6 +328,8 @@ private:
 
 	void execute_run_drc();
 	bool drc_clean() const;
+	bool drc_resume();
+	void drc_abandon();
 	void drc_flush_cache();
 	void drc_generate_invariant();
 	void drc_find_fast_ram();
@@ -398,6 +403,7 @@ private:
 	bool m_enable_drc;
 	std::unique_ptr<drcuml_state> m_drcuml;
 	uml::code_handle *m_entry;
+	uml::code_handle *m_resume;
 	uml::code_handle *m_nocode;
 	uml::code_handle *m_read8;
 	uml::code_handle *m_read16;
@@ -408,6 +414,8 @@ private:
 	uml::code_handle *m_write32;
 	uml::code_handle *m_write32u;
 	bool m_drc_map_changed;
+	drc_suspend const *m_drc_suspended; // where the last time slice ended in a compiled loop
+	u32 m_drc_next_resume;
 
 	// memory the recompiled code accesses directly
 	struct fast_ram

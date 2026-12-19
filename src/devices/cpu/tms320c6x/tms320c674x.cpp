@@ -117,6 +117,7 @@ tms320c674x_device::tms320c674x_device(machine_config const &mconfig, device_typ
 	m_int_lines(0),
 	m_enable_drc(false),
 	m_entry(nullptr),
+	m_resume(nullptr),
 	m_nocode(nullptr),
 	m_read8(nullptr),
 	m_read16(nullptr),
@@ -127,6 +128,8 @@ tms320c674x_device::tms320c674x_device(machine_config const &mconfig, device_typ
 	m_write32(nullptr),
 	m_write32u(nullptr),
 	m_drc_map_changed(false),
+	m_drc_suspended(nullptr),
+	m_drc_next_resume(0),
 	m_store_count(0),
 	m_ep_nops(0),
 	m_ep_sploop(false)
@@ -180,7 +183,7 @@ void tms320c674x_device::device_start()
 	if (m_enable_drc)
 	{
 		m_drcuml = std::make_unique<drcuml_state>(*this, DRC_CACHE_SIZE + sizeof(internal_state));
-		m_drcuml->initialize(0, 1, 32, 1, 4096);
+		m_drcuml->initialize(0, 2, 32, 1, 4096);
 		m_core = m_drcuml->cache_alloc_near<internal_state>();
 		drc_generate_invariant();
 	}
@@ -329,6 +332,7 @@ void tms320c674x_device::device_reset()
 	m_core->irq_poll = 1;
 	lb_cpu_env env{ *this };
 	sploop_stop(m_lb, env);
+	m_drc_suspended = nullptr;
 
 	// execution begins at the ISTB field of ISTP
 	m_core->pc = m_core->istp & 0xffff'fc00;

@@ -20,7 +20,8 @@
     runs what isn't compiled: IDLE, more branches in flight than it keeps
     track of, the rest of an execute packet the CPU was in the middle of
     when its time slice ended, and the rest of a software pipelined loop
-    the recompiled code left (for an interrupt, for example).
+    the recompiled code left for an interrupt. A loop left because its time
+    slice ended carries on in recompiled code at the same cycle.
 
     SPLOOP loops are compiled a cycle at a time with the interpreter's own
     loop buffer code; see SOFTWARE PIPELINED LOOPS below.
@@ -53,6 +54,13 @@ enum
 	EXECUTE_RESET_CACHE,
 	EXECUTE_INTERPRET,      // run one cycle in the interpreter
 	EXECUTE_CONTINUE        // run the interpreter until no branch is in flight
+};
+
+// hash table modes
+enum
+{
+	MODE_CODE = 0,      // blocks, by address
+	MODE_LOOP           // cycles of compiled loops, by resume number
 };
 
 constexpr u32 MAX_BLOCK_PACKETS = 64;
@@ -100,6 +108,27 @@ struct tms320c674x_device::drc_exit
 	u32 branch_count;
 	drc_flight const *branches;
 	drc_lb_snapshot const *lb;  // loop buffer, if it's active
+};
+
+// code pages a compiled loop depends on
+struct tms320c674x_device::drc_code_pages
+{
+	struct page
+	{
+		u32 const *gen;     // write generation
+		u32 value;          // what it was when compiled
+	};
+
+	u32 count;
+	page const *pages;
+};
+
+// a cycle of a compiled loop the CPU can run out of cycles at
+struct tms320c674x_device::drc_suspend
+{
+	drc_exit *exit;
+	u32 resume;                     // number in the hash table
+	drc_code_pages const *pages;
 };
 
 // the loop buffer for the interpreter when leaving a loop
@@ -175,6 +204,7 @@ struct tms320c674x_device::drc_compiler
 		drc_exit *exit;
 		int code;
 		bool irq;
+		drc_suspend *suspend;   // carry on from here in the next time slice
 		std::vector<s16> branch_preds;
 	};
 
@@ -354,6 +384,20 @@ struct tms320c674x_device::drc_funcs
 
 	static void leave(drc_exit &e)
 	{
+		hand_over(e);
+		if (e.lb)
+			e.cpu->lb_decode(e.cpu->m_lb);
+	}
+
+	static void suspend(drc_suspend &s)
+	{
+		// the loop buffer is only decoded if the interpreter has to carry on
+		hand_over(*s.exit);
+		s.exit->cpu->m_drc_suspended = &s;
+	}
+
+	static void hand_over(drc_exit &e)
+	{
 		tms320c674x_device &cpu = *e.cpu;
 		internal_state &core = *cpu.m_core;
 
@@ -414,7 +458,6 @@ struct tms320c674x_device::drc_funcs
 				lb.entry[n].valid = e.lb->valid[n];
 				lb.entry[n].old_valid = e.lb->old_valid[n];
 			}
-			cpu.lb_decode(lb);
 		}
 	}
 
@@ -463,6 +506,46 @@ bool tms320c674x_device::drc_clean() const
 	return !m_core->idle && !m_core->nop_cycles && !m_core->branches && !m_lb.active;
 }
 
+bool tms320c674x_device::drc_resume()
+{
+	// carry on in a compiled loop, if its code hasn't been written since
+	drc_suspend const &s = *m_drc_suspended;
+	drc_exit const &e = *s.exit;
+	bool const valid = std::all_of(s.pages->pages, s.pages->pages + s.pages->count, [] (drc_code_pages::page const &p) { return *p.gen == p.value; });
+	if (!valid || (m_core->pc != e.next_pc))
+	{
+		drc_abandon();
+		return false;
+	}
+	m_drc_suspended = nullptr;
+
+	// take back what the interpreter was given; the values are still where the loop keeps them
+	for (u32 n = e.pending_count; n-- > 0; )
+	{
+		drc_pending const &p = e.pending[n];
+		if ((p.cycle > e.boundary) && ((p.pred < 0) || m_core->drc_pred[p.pred]))
+		{
+			m_core->wb_count[(m_core->cycle + p.cycle - e.boundary) % WB_SLOTS]--;
+			m_core->wb_total--;
+		}
+	}
+	m_core->branches = 0;
+	m_core->nop_cycles = 0;
+	m_lb.active = false;
+	m_core->drc_resume = s.resume;
+	return true;
+}
+
+void tms320c674x_device::drc_abandon()
+{
+	// the interpreter finishes the loop
+	if (m_drc_suspended)
+	{
+		m_drc_suspended = nullptr;
+		lb_decode(m_lb);
+	}
+}
+
 void tms320c674x_device::execute_run_drc()
 {
 	// a changed memory map invalidates the RAM pointers
@@ -475,13 +558,18 @@ void tms320c674x_device::execute_run_drc()
 
 	while (m_core->icount > 0)
 	{
-		if (!drc_clean())
+		uml::code_handle *entry = m_entry;
+		if (m_drc_suspended && drc_resume())
+		{
+			entry = m_resume;
+		}
+		else if (!drc_clean())
 		{
 			step();
 			continue;
 		}
 
-		switch (m_drcuml->execute(*m_entry))
+		switch (m_drcuml->execute(*entry))
 		{
 		case EXECUTE_MISSING_CODE:
 			drc_compile_block(m_core->pc);
@@ -504,6 +592,8 @@ void tms320c674x_device::drc_flush_cache()
 {
 	if (m_drcuml)
 	{
+		drc_abandon();
+		m_drc_next_resume = 0;
 		m_drcuml->reset();
 		drc_generate_accessors();
 	}
@@ -514,11 +604,16 @@ void tms320c674x_device::drc_generate_invariant()
 	drcuml_block &block(m_drcuml->begin_invariant_block(16));
 
 	m_entry = m_drcuml->handle_alloc("entry");
+	m_resume = m_drcuml->handle_alloc("resume");
 	m_nocode = m_drcuml->handle_alloc("nocode");
 
 	UML_HANDLE(block, *m_entry);
 	UML_SETFMOD(block, uml::ROUND_ROUND);
-	UML_HASHJMP(block, 0, uml::mem(&m_core->pc), *m_nocode);
+	UML_HASHJMP(block, MODE_CODE, uml::mem(&m_core->pc), *m_nocode);
+
+	UML_HANDLE(block, *m_resume);
+	UML_SETFMOD(block, uml::ROUND_ROUND);
+	UML_HASHJMP(block, MODE_LOOP, uml::mem(&m_core->drc_resume), *m_nocode);
 
 	UML_HANDLE(block, *m_nocode);
 	UML_GETEXP(block, uml::I0);
@@ -736,7 +831,7 @@ void tms320c674x_device::drc_compile_block(u32 pc)
 			uml::code_label const recompile = c.label();
 
 			// code pages are checked first, then the block starts
-			UML_HASH(block, 0, pc);
+			UML_HASH(block, MODE_CODE, pc);
 			UML_JMP(block, check);
 			UML_LABEL(block, body);
 			UML_DMOV(block, uml::mem(&m_core->drc_base), uml::mem(&m_core->cycle));
@@ -977,6 +1072,7 @@ uml::code_label tms320c674x_device::drc_exit_stub(drcuml_block &block, drc_compi
 	s.exit = exit;
 	s.code = code;
 	s.irq = false;
+	s.suspend = nullptr;
 	return s.label;
 }
 
@@ -1033,7 +1129,7 @@ void tms320c674x_device::drc_block_end(drcuml_block &block, drc_compiler &c, u32
 	{
 		UML_DADD(block, uml::mem(&m_core->cycle), uml::mem(&m_core->drc_base), boundary);
 	}
-	UML_HASHJMP(block, 0, target, *m_nocode);
+	UML_HASHJMP(block, MODE_CODE, target, *m_nocode);
 }
 
 
@@ -1051,6 +1147,10 @@ void tms320c674x_device::drc_block_end(drcuml_block &block, drc_compiler &c, u32
     reload loop become loops in the generated code. Rare events (an
     interrupt, resuming an interrupted loop, RILC 0) leave before the
     cycle, and the interpreter carries on from the same state.
+
+    A time slice can end at any cycle. The interpreter's state is brought
+    up to date as for any other exit, but the next time slice goes straight
+    to the code for the cycle, where the loop keeps its own state.
 */
 
 namespace {
@@ -1231,6 +1331,7 @@ struct tms320c674x_device::drc_lb_graph
 		drc_lb_state state;
 	};
 
+	drc_code_pages const *pages;
 	std::vector<node> nodes;
 	std::map<std::string, u32> index;
 	std::vector<u32> work;
@@ -1395,7 +1496,7 @@ bool tms320c674x_device::drc_compile_sploop(u32 pc)
 			uml::code_label const body = c.label();
 			uml::code_label const recompile = c.label();
 
-			UML_HASH(block, 0, pc);
+			UML_HASH(block, MODE_CODE, pc);
 			UML_JMP(block, check);
 			UML_LABEL(block, body);
 			UML_DMOV(block, uml::mem(&m_core->drc_base), uml::mem(&m_core->cycle));
@@ -1403,7 +1504,12 @@ bool tms320c674x_device::drc_compile_sploop(u32 pc)
 			// interrupts are taken before the SPLOOP execute packet, as at the start of any block
 			drc_irq_check(block, c, pc);
 
+			drc_code_pages *const pages = m_drcuml->cache_alloc_transient<drc_code_pages>();
+			if (!pages)
+				block.abort();
+
 			drc_lb_graph g;
+			g.pages = pages;
 			drc_lb_state start;
 			start.pc = pc;
 			g.nodes.push_back(drc_lb_graph::node{ c.label(), start });
@@ -1422,6 +1528,13 @@ bool tms320c674x_device::drc_compile_sploop(u32 pc)
 					block.abort();
 			}
 
+			drc_code_pages::page *const page_list = m_drcuml->cache_alloc_transient<drc_code_pages::page []>(c.pages.size());
+			if (!page_list)
+				block.abort();
+			std::transform(c.pages.begin(), c.pages.end(), page_list, [] (auto const &p) { return drc_code_pages::page{ p.first, p.second }; });
+			pages->count = c.pages.size();
+			pages->pages = page_list;
+
 			// leaving the loop
 			for (drc_compiler::stub const &s : c.stubs)
 			{
@@ -1432,7 +1545,10 @@ bool tms320c674x_device::drc_compile_sploop(u32 pc)
 					UML_CMP(block, uml::mem(&m_core->drc_arg0), 0);
 					UML_JMPc(block, uml::COND_E, s.resume);
 				}
-				UML_CALLC(block, &drc_funcs::leave, s.exit);
+				if (s.suspend)
+					UML_CALLC(block, &drc_funcs::suspend, s.suspend);
+				else
+					UML_CALLC(block, &drc_funcs::leave, s.exit);
 				UML_EXIT(block, s.code);
 			}
 
@@ -1476,6 +1592,18 @@ bool tms320c674x_device::drc_lb_node(drcuml_block &block, drc_compiler &c, drc_l
 	// out of cycles, or the interpreter has to run this cycle
 	drc_exit *const exit = drc_lb_exit(block, c, s, s.branches);
 	code_label const out = drc_exit_stub(block, c, exit, EXECUTE_OUT_OF_CYCLES);
+	if (!s.clean())
+	{
+		drc_suspend *const suspend = m_drcuml->cache_alloc_transient<drc_suspend>();
+		if (!suspend)
+			block.abort();
+		suspend->exit = exit;
+		suspend->resume = m_drc_next_resume;
+		suspend->pages = g.pages;
+		c.stubs.back().suspend = suspend;
+		UML_HASH(block, MODE_LOOP, m_drc_next_resume);
+		m_drc_next_resume += 2; // the hash table ignores bit 0
+	}
 	code_label const leave = drc_exit_stub(block, c, exit, EXECUTE_INTERPRET);
 	UML_CMP(block, mem(&m_core->icount), 0);
 	UML_JMPc(block, COND_LE, out);
@@ -1500,7 +1628,11 @@ bool tms320c674x_device::drc_lb_node(drcuml_block &block, drc_compiler &c, drc_l
 		drc_lb_plan p;
 		drc_lb_cycle(s, env, l.next, p, l.landed, c);
 		if (env.failed)
-			return false;
+		{
+			// not something a loop should do, and it may depend on an outcome that never happens
+			UML_JMP(block, leave);
+			return true;
+		}
 		if (leaves.empty())
 			plan = p;
 		else if ((p.insns.size() != plan.insns.size()) || (p.fetched != plan.fetched) || (p.splx_clear != plan.splx_clear) || (p.pce1 != plan.pce1))
@@ -1737,9 +1869,9 @@ bool tms320c674x_device::drc_lb_successor(drcuml_block &block, drc_compiler &c, 
 		exit->next_pc = next.pc;
 		UML_CALLC(block, &drc_funcs::leave, exit);
 		if (next.pc_slot >= 0)
-			UML_HASHJMP(block, 0, mem(&m_core->drc_btarget[next.pc_slot]), *m_nocode);
+			UML_HASHJMP(block, MODE_CODE, mem(&m_core->drc_btarget[next.pc_slot]), *m_nocode);
 		else
-			UML_HASHJMP(block, 0, next.pc, *m_nocode);
+			UML_HASHJMP(block, MODE_CODE, next.pc, *m_nocode);
 		return true;
 	}
 
