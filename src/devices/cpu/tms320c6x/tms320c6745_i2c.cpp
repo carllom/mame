@@ -223,7 +223,7 @@ void tms320c6745_i2c_device::mdr_w(u32 data)
 		}
 		update_irq();
 	}
-	else if ((data & STP) && (m_reg[ICSTR] & BB) && !m_count)
+	else if ((data & STP) && (m_reg[ICSTR] & BB) && ((data & RM) || !m_count))
 	{
 		stop();
 		update_irq();

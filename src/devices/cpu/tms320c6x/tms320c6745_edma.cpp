@@ -97,18 +97,13 @@ void tms320c6745_edma_device::device_reset()
 	m_qdmaqnum = 0;
 	m_quepri = 0;
 	m_busy = false;
-	if (m_irq_state)
-	{
-		for (u32 r = 0; r < 4; r++)
-			m_region_irq_cb[r](0);
-	}
-	m_irq_state = 0;
+	m_irq_state = 0; // the region interrupts are pulses
 }
 
 void tms320c6745_edma_device::map(address_map &map)
 {
 	map(0x0000, 0x0003).lr32(NAME([] () -> u32 { return 0x4001'5300; })); // REVID
-	map(0x0004, 0x0007).lr32(NAME([] () -> u32 { return 0x0034'3005; })); // CCCFG: 32 DMA channels, 8 QDMA channels, 128 PaRAM sets, 2 queues, 4 regions
+	map(0x0004, 0x0007).lr32(NAME([] () -> u32 { return 0x0021'3344; })); // CCCFG: 32 DMA channels, 8 QDMA channels, 32 interrupt channels, 128 PaRAM sets, 2 queues, 4 regions
 	map(0x0200, 0x021f).lrw32(
 			NAME([this] (offs_t offset) -> u32 { return m_qchmap[offset]; }),
 			NAME([this] (offs_t offset, u32 data) { m_qchmap[offset] = data & 0x3ffc; })); // QCHMAPn
@@ -281,7 +276,7 @@ void tms320c6745_edma_device::process_events()
 		{
 			u32 const q = std::countr_zero(qdma);
 			m_qer &= ~(1U << q);
-			trigger(BIT(m_qchmap[q], 5, 9), true, q);
+			trigger(BIT(m_qchmap[q], 5, 9) & (PARAM_SETS - 1), true, q);
 			continue;
 		}
 		break;

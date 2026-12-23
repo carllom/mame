@@ -37,6 +37,7 @@ private:
 	void rgblctl_w(u32 data);
 	void xgblctl_w(u32 data);
 	void set_gblctl(u32 data);
+	template <u32 Reg> u32 stat_r();
 	template <u32 Reg> void stat_w(offs_t offset, u32 data, u32 mem_mask);
 	u32 srctl_r(offs_t offset);
 	void srctl_w(offs_t offset, u32 data, u32 mem_mask);

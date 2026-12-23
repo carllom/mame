@@ -50,7 +50,6 @@ private:
 	void internal_map(address_map &map) ATTR_COLD;
 	void intc_map(address_map &map) ATTR_COLD;
 
-
 	// interrupt controller; system events 4-127 come from the peripherals
 	template <u32 N> void event_w(int state)
 	{

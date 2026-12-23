@@ -78,7 +78,8 @@ enum : u32
 	STAT_UNDRN_OVRN = 1U << 0,
 	STAT_DATA = 1U << 5,
 	STAT_STAFRM = 1U << 6,
-	STAT_ERR = 1U << 8
+	STAT_ERR = 1U << 8,
+	STAT_ERRORS = 0x87 // underrun or overrun, sync error, clock failure, DMA error
 };
 
 // SRCTLn serializer modes
@@ -153,9 +154,9 @@ void tms320c6745_mcasp_device::map(address_map &map)
 	map(0x000, 0x003).lr32(NAME([] () -> u32 { return 0x4430'0a02; })); // PID
 	map(0x044, 0x047).lr32(NAME([this] () -> u32 { return m_reg[GBLCTL]; })).w(FUNC(tms320c6745_mcasp_device::gblctl_w));
 	map(0x060, 0x063).lr32(NAME([this] () -> u32 { return m_reg[GBLCTL]; })).w(FUNC(tms320c6745_mcasp_device::rgblctl_w));
-	map(0x080, 0x083).lr32(NAME([this] () -> u32 { return m_reg[RSTAT]; })).w(FUNC(tms320c6745_mcasp_device::stat_w<RSTAT>));
+	map(0x080, 0x083).r(FUNC(tms320c6745_mcasp_device::stat_r<RSTAT>)).w(FUNC(tms320c6745_mcasp_device::stat_w<RSTAT>));
 	map(0x0a0, 0x0a3).lr32(NAME([this] () -> u32 { return m_reg[GBLCTL]; })).w(FUNC(tms320c6745_mcasp_device::xgblctl_w));
-	map(0x0c0, 0x0c3).lr32(NAME([this] () -> u32 { return m_reg[XSTAT]; })).w(FUNC(tms320c6745_mcasp_device::stat_w<XSTAT>));
+	map(0x0c0, 0x0c3).r(FUNC(tms320c6745_mcasp_device::stat_r<XSTAT>)).w(FUNC(tms320c6745_mcasp_device::stat_w<XSTAT>));
 	map(0x180, 0x1bf).rw(FUNC(tms320c6745_mcasp_device::srctl_r), FUNC(tms320c6745_mcasp_device::srctl_w));
 	map(0x200, 0x23f).lr32(NAME([this] (offs_t offset) -> u32 { return m_xbuf[offset]; })).w(FUNC(tms320c6745_mcasp_device::xbuf_w));
 	map(0x280, 0x2bf).r(FUNC(tms320c6745_mcasp_device::rbuf_r)).nopw();
@@ -218,9 +219,16 @@ void tms320c6745_mcasp_device::set_gblctl(u32 data)
 }
 
 template <u32 Reg>
+u32 tms320c6745_mcasp_device::stat_r()
+{
+	// the error bit is the OR of the error flags
+	return m_reg[Reg] | ((m_reg[Reg] & STAT_ERRORS) ? STAT_ERR : 0);
+}
+
+template <u32 Reg>
 void tms320c6745_mcasp_device::stat_w(offs_t offset, u32 data, u32 mem_mask)
 {
-	m_reg[Reg] &= ~(data & mem_mask & 0x01ff); // write 1 to clear
+	m_reg[Reg] &= ~(data & mem_mask & 0x00ff); // write 1 to clear
 }
 
 u32 tms320c6745_mcasp_device::srctl_r(offs_t offset)
@@ -330,7 +338,7 @@ void tms320c6745_mcasp_device::transmit_slot(u32 slot)
 
 	u32 const active = serializers(SRMOD_TX);
 	if (m_xbuf_empty & active)
-		m_reg[XSTAT] |= STAT_UNDRN_OVRN | STAT_ERR;
+		m_reg[XSTAT] |= STAT_UNDRN_OVRN;
 	for (u32 n = 0; n < SERIALIZERS; n++)
 	{
 		if (BIT(active, n))
@@ -363,7 +371,7 @@ void tms320c6745_mcasp_device::receive_slot(u32 slot)
 
 	u32 const active = serializers(SRMOD_RX);
 	if (m_rbuf_full & active)
-		m_reg[RSTAT] |= STAT_UNDRN_OVRN | STAT_ERR;
+		m_reg[RSTAT] |= STAT_UNDRN_OVRN;
 	for (u32 n = 0; n < SERIALIZERS; n++)
 	{
 		if (BIT(active, n))
