@@ -1661,14 +1661,15 @@ bool tms320c674x_device::drc_lb_node(drcuml_block &block, drc_compiler &c, drc_l
 		drc_lb_cycle(s, env, l.next, p, l.landed, c);
 		if (env.failed)
 		{
-			// not something a loop should do, and it may depend on an outcome that never happens
+			// an error or interrupt in the loop buffer, perhaps only for an outcome that never happens:
+			// the interpreter runs this cycle
 			UML_JMP(block, leave);
 			return true;
 		}
 		if (leaves.empty())
 			plan = p;
 		else if ((p.insns.size() != plan.insns.size()) || (p.fetched != plan.fetched) || (p.splx_clear != plan.splx_clear) || (p.pce1 != plan.pce1))
-			return false; // the instructions don't depend on the outcome
+			return false; // only the loop buffer's state may depend on the outcome, not what executes
 		l.answers = answers;
 		l.answers.resize(env.decisions.size(), false);
 		l.decisions = std::move(env.decisions);
