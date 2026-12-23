@@ -555,6 +555,7 @@ bool tms320c674x_device::drc_resume()
 	m_core->branches = 0;
 	m_core->nop_cycles = 0;
 	m_lb.active = false;
+	m_lb.reload_start = false;
 	m_core->drc_resume = s.resume;
 	return true;
 }
@@ -1187,6 +1188,11 @@ void tms320c674x_device::drc_block_end(drcuml_block &block, drc_compiler &c, u32
     interrupt, resuming an interrupted loop, RILC 0) leave before the
     cycle, and the interpreter carries on from the same state.
 
+    The interpreter tests for an interrupt at the end of a cycle, after its
+    stores, and the generated code before them. An interrupt that a store
+    in the loop raises at once (an EDMA event set by the loop, say) is
+    therefore taken at the next stage boundary instead.
+
     A time slice can end at any cycle. The interpreter's state is brought
     up to date as for any other exit, but the next time slice goes straight
     to the code for the cycle, where the loop keeps its own state.
@@ -1653,7 +1659,7 @@ bool tms320c674x_device::drc_lb_node(drcuml_block &block, drc_compiler &c, drc_l
 		m_drc_next_resume += 2; // the hash table ignores bit 0
 	}
 	code_label const leave = drc_exit_stub(c, exit, EXECUTE_INTERPRET);
-	UML_CMP(block, mem(&m_core->icount), 0);
+	UML_CMP(block, mem(&m_core->icount), 0); // COND_LE needs V, which TEST leaves undefined
 	UML_JMPc(block, COND_LE, out);
 
 	// every outcome of what the loop buffer depends on
@@ -2332,7 +2338,7 @@ bool tms320c674x_device::drc_insn(drcuml_block &block, drc_compiler &c, drc_pack
 			u32 const csta = i.cst, cstb = i.cst2;
 			u32 mask = 0;
 			if (cstb >= csta)
-				mask = u32((u64(2) << (cstb - csta)) - 1) << csta;
+				mask = make_bitmask<u32>(cstb - csta + 1) << csta;
 			if (i.op == dasm::OP_SET)
 				UML_OR(block, drc_dest(block, c, p, d, 0), drc_reg(i.a), mask);
 			else

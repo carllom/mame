@@ -263,6 +263,7 @@ private:
 	static constexpr u32 code_region(u32 address)
 	{
 		// the internal memories' local addresses 0x00xx_xxxx alias their global addresses 0x11xx_xxxx
+		// (every C674x device has a single core, number 0)
 		u32 const region = address >> 24;
 		return region ? region : 0x11;
 	}
@@ -352,7 +353,7 @@ private:
 	bool drc_resume();
 	void drc_abandon();
 	void drc_flush_cache();
-	void drc_generate_invariant();
+	void drc_generate_invariant() ATTR_COLD;
 	void drc_find_fast_ram();
 	void drc_generate_accessors();
 	void drc_accessor(drcuml_block &block, uml::code_label &label, uml::code_handle &handle, u32 bytes, bool write, bool unaligned);

@@ -112,8 +112,6 @@ tms320c674x_device::tms320c674x_device(machine_config const &mconfig, device_typ
 	m_program_config("program", ENDIANNESS_LITTLE, 32, 32, 0, internal_map),
 	m_istp_reset(istp_reset),
 	m_revision(revision),
-	m_tsc_start(0),
-	m_tsch(0),
 	m_int_lines(0),
 	m_entry(nullptr),
 	m_resume(nullptr),
@@ -205,8 +203,12 @@ void tms320c674x_device::device_start()
 	state_add(C6X_ISTP, "ISTP", m_core->istp);
 	state_add(C6X_IRP, "IRP", m_core->irp);
 	state_add(C6X_NRP, "NRP", m_core->nrp);
-	state_add(C6X_TSR, "TSR", m_core->tsr);
-	state_add(C6X_ITSR, "ITSR", m_core->itsr);
+	state_add<u32>(C6X_TSR, "TSR",
+			[this] () { return (m_core->tsr & ~1U) | BIT(m_core->csr, 0); },
+			[this] (u32 value) { m_core->tsr = value & ~1U; m_core->csr = (m_core->csr & ~1U) | (value & 1); });
+	state_add<u32>(C6X_ITSR, "ITSR",
+			[this] () { return (m_core->itsr & ~1U) | BIT(m_core->csr, 1); },
+			[this] (u32 value) { m_core->itsr = value & ~1U; m_core->csr = (m_core->csr & ~2U) | ((value & 1) << 1); });
 	state_add(C6X_NTSR, "NTSR", m_core->ntsr);
 	state_add(C6X_EFR, "EFR", m_core->efr);
 	state_add(C6X_IERR, "IERR", m_core->ierr);
@@ -316,7 +318,17 @@ void tms320c674x_device::device_reset()
 	m_core->gfpgfr = 0x0700'001d; // GF(256), x^8 + x^4 + x^3 + x^2 + 1
 	m_core->gplya = 0;
 	m_core->gplyb = 0;
+	m_core->efr = 0;
+	m_core->ierr = 0;
+	m_core->ilc = 0;
+	m_core->rilc = 0;
+	m_core->ssr = 0;
+	m_core->fadcr = 0;
+	m_core->faucr = 0;
+	m_core->fmcr = 0;
 	m_tsc_running = false;
+	m_tsc_start = 0;
+	m_tsch = 0;
 
 	std::fill(std::begin(m_core->wb_count), std::end(m_core->wb_count), 0);
 	m_core->wb_total = 0;
@@ -411,7 +423,7 @@ void tms320c674x_device::take_interrupt(int number, u32 return_pc, bool splx)
 
 	// SPRUFE8B tables 5-3 and 5-4; an interrupted SPLOOP returns to its execute packet with SPLX set
 	// TSR.GIE is held in CSR.GIE and ITSR.GIE in CSR.PGIE, which are the same bits
-	u32 const tsr = (m_core->tsr & ~(1U | (1U << 14))) | BIT(m_core->csr, 0) | (splx ? (1U << 14) : 0);
+	u32 const tsr = (m_core->tsr & ~1U) | BIT(m_core->csr, 0) | (splx ? (1U << 14) : 0);
 	if (number == 1)
 	{
 		// GIE and PGIE are unchanged
@@ -425,7 +437,7 @@ void tms320c674x_device::take_interrupt(int number, u32 return_pc, bool splx)
 		m_core->itsr = tsr & ~1U;
 		m_core->csr = (m_core->csr & ~3U) | (BIT(m_core->csr, 0) << 1); // PGIE = GIE, GIE = 0
 	}
-	m_core->tsr = (m_core->tsr & ~0x04caU) | (1U << 9); // SGIE, XEN, CXM and EXC cleared, INT set
+	m_core->tsr = (m_core->tsr & ~0x44caU) | (1U << 9); // SGIE, XEN, CXM, EXC and SPLX cleared, INT set
 	m_core->irq_poll = 1;
 
 	standard_irq_callback(number, return_pc);
@@ -878,7 +890,7 @@ void tms320c674x_device::write_control(u32 crlo, u32 value)
 		if (!m_tsc_running)
 		{
 			m_tsc_running = true;
-			m_tsc_start = m_core->cycle;
+			m_tsc_start = m_core->cycle + 1; // counting begins in the next cycle
 		}
 		break;
 	case 0x0d: write(REG_ILC, value, 3); break;
@@ -892,7 +904,7 @@ void tms320c674x_device::write_control(u32 crlo, u32 value)
 	case 0x17: m_core->gplyb = value; break;
 	case 0x18: m_core->gfpgfr = value & 0x0700'00ff; break;
 	case 0x1a:
-		m_core->tsr = (m_core->tsr & ~0x1fU) | (value & 0x1e);
+		m_core->tsr = (m_core->tsr & ~0x1bU) | (value & 0x1e); // GEE can only be set
 		m_core->csr = (m_core->csr & ~1U) | (value & 1);
 		break;
 	case 0x1b:
