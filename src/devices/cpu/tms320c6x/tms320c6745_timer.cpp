@@ -132,7 +132,9 @@ void tms320c6745_timer_device::update(u32 n)
 			m_tim[1] = u32(c >> 32);
 		}
 		else
+		{
 			m_tim[n] = u32(c);
+		}
 	}
 	if (in_reset)
 	{
@@ -212,7 +214,9 @@ void tms320c6745_timer_device::tim_w(offs_t offset, u32 data, u32 mem_mask)
 			m_tim[1] = u32(c >> 32);
 		}
 		else
+		{
 			m_tim[n] = u32(c);
+		}
 		m_running[n] = false;
 	}
 	COMBINE_DATA(&m_tim[offset]);

@@ -192,7 +192,9 @@ void tms320c6745_i2c_device::mdr_w(u32 data)
 				stop();
 		}
 		else if (read)
+		{
 			receive();
+		}
 		else
 		{
 			m_reg[ICSTR] |= ICXRDY;

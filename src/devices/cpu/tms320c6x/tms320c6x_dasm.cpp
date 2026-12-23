@@ -71,7 +71,7 @@ struct table_entry
 #define E(o, op, f, p) { o, dasm::OP_##op, f, p }
 
 // .L unit, op in bits 11:5
-const table_entry L_TABLE[] =
+constexpr table_entry L_TABLE[] =
 {
 	E(0x03, ADD, RR, 0), E(0x23, ADD_IIL, RR, PD), E(0x21, ADD_IL, XL, PB | PD), E(0x02, ADD, CR, 0), E(0x20, ADD_IL, CL, PB | PD),
 	E(0x2b, ADDU_IIL, RR, PD), E(0x29, ADDU_IL, XL, PB | PD),
@@ -109,21 +109,21 @@ const table_entry L_TABLE[] =
 };
 
 // .L unit nonconditional (creg/z = 0001), op in bits 11:5
-const table_entry L_NC_TABLE[] =
+constexpr table_entry L_NC_TABLE[] =
 {
 	E(0x0c, ADDSUB, RR, PD), E(0x0d, ADDSUB2, RR, PD), E(0x34, DPACK2, RR, PD), E(0x33, DPACKX2, RR, PD),
 	E(0x0e, SADDSUB, RR, PD), E(0x0f, SADDSUB2, RR, PD), E(0x36, SHFL3, RR, PD)
 };
 
 // .S unit floating-point add/subtract, op in bits 11:5
-const table_entry S_FP_TABLE[] =
+constexpr table_entry S_FP_TABLE[] =
 {
 	E(0x70, ADDSP, RR, 0), E(0x72, ADDDP, RR, PA | PB | PD), E(0x71, SUBSP, RR, 0), E(0x75, SUBSP, SX, 0),
 	E(0x73, SUBDP, RR, PA | PB | PD), E(0x77, SUBDP, SX, PA | PB | PD)
 };
 
 // .S unit, op in bits 11:6
-const table_entry S_TABLE[] =
+constexpr table_entry S_TABLE[] =
 {
 	E(0x07, ADD, RR, 0), E(0x06, ADD, CR, 0), E(0x01, ADD2, RR, 0),
 	E(0x1f, AND, RR, 0), E(0x1e, AND, CR, 0),
@@ -148,7 +148,7 @@ const table_entry S_TABLE[] =
 };
 
 // .S unit extended, op in bits 9:6
-const table_entry S_EXT_TABLE[] =
+constexpr table_entry S_EXT_TABLE[] =
 {
 	E(0x0, SADD2, RR, 0), E(0x1, SADDUS2, RR, 0), E(0x2, SPACK2, RR, 0), E(0x3, SADDU4, RR, 0),
 	E(0x4, SPACKU4, RR, 0), E(0x5, SUB, SX, 0), E(0x6, ANDN, RR, 0), E(0x7, SHR2, SR, 0), E(0x8, SHRU2, SR, 0),
@@ -157,7 +157,7 @@ const table_entry S_EXT_TABLE[] =
 };
 
 // .M unit, op in bits 11:7
-const table_entry M_TABLE[] =
+constexpr table_entry M_TABLE[] =
 {
 	E(0x19, MPY, RR, 0), E(0x18, MPY, CR, 0), E(0x01, MPYH, RR, 0), E(0x09, MPYHL, RR, 0),
 	E(0x0f, MPYHLU, RR, 0), E(0x0b, MPYHSLU, RR, 0), E(0x03, MPYHSU, RR, 0), E(0x07, MPYHU, RR, 0),
@@ -170,7 +170,7 @@ const table_entry M_TABLE[] =
 };
 
 // .M unit extended, op in bits 10:6
-const table_entry M_EXT_TABLE[] =
+constexpr table_entry M_EXT_TABLE[] =
 {
 	E(0x13, AVG2, RR, 0), E(0x12, AVGU4, RR, 0), E(0x0c, DOTP2, RR, 0), E(0x0b, DOTP2_LL, RR, PD),
 	E(0x09, DOTPN2, RR, 0), E(0x07, DOTPNRSU2, RR, 0), E(0x0d, DOTPRSU2, RR, 0), E(0x02, DOTPSU4, RR, 0),
@@ -182,7 +182,7 @@ const table_entry M_EXT_TABLE[] =
 };
 
 // .M unit extended nonconditional, op in bits 10:6
-const table_entry M_NC_TABLE[] =
+constexpr table_entry M_NC_TABLE[] =
 {
 	E(0x0a, CMPY, RR, PD), E(0x0b, CMPYR, RR, 0), E(0x0c, CMPYR1, RR, 0), E(0x18, DDOTP4, RR, PD),
 	E(0x17, DDOTPH2, RR, PA | PD), E(0x15, DDOTPH2R, RR, PA), E(0x16, DDOTPL2, RR, PA | PD), E(0x14, DDOTPL2R, RR, PA),
@@ -190,7 +190,7 @@ const table_entry M_NC_TABLE[] =
 };
 
 // .D unit extended, op in bits 9:6
-const table_entry D_EXT_TABLE[] =
+constexpr table_entry D_EXT_TABLE[] =
 {
 	E(0xa, ADD, RR, 0), E(0xb, ADD, CR, 0), E(0x4, ADD2, RR, 0), E(0x6, AND, RR, 0), E(0x7, AND, CR, 0),
 	E(0x0, ANDN, RR, 0), E(0x2, OR, RR, 0), E(0x3, OR, CR, 0), E(0xc, SUB, RR, 0), E(0x5, SUB2, RR, 0),
@@ -200,11 +200,13 @@ const table_entry D_EXT_TABLE[] =
 #undef E
 
 template <std::size_t N>
-table_entry const *lookup(table_entry const (&table)[N], u32 opfield)
+constexpr table_entry const *lookup(table_entry const (&table)[N], u32 opfield)
 {
 	for (auto const &e : table)
+	{
 		if (e.opfield == opfield)
 			return &e;
+	}
 	return nullptr;
 }
 
@@ -258,7 +260,7 @@ void apply(insn &i, table_entry const &e, u32 o, u8 unit)
 }
 
 // load/store access sizes
-u32 access_shift(dasm::op_t op)
+constexpr u32 access_shift(dasm::op_t op)
 {
 	switch (op)
 	{
@@ -269,7 +271,7 @@ u32 access_shift(dasm::op_t op)
 	}
 }
 
-bool is_load(dasm::op_t op)
+constexpr bool is_load(dasm::op_t op)
 {
 	switch (op)
 	{
@@ -281,7 +283,7 @@ bool is_load(dasm::op_t op)
 	}
 }
 
-bool is_store(dasm::op_t op)
+constexpr bool is_store(dasm::op_t op)
 {
 	switch (op)
 	{
@@ -293,7 +295,7 @@ bool is_store(dasm::op_t op)
 	}
 }
 
-bool is_pair_access(dasm::op_t op)
+constexpr bool is_pair_access(dasm::op_t op)
 {
 	return access_shift(op) == 3;
 }
@@ -318,7 +320,7 @@ char const *tms320c6x_disassembler::mnemonic(op_t op)
 	return (op < OP_COUNT) ? MNEMONICS[op] : "?";
 }
 
-char const *tms320c6x_disassembler::control_register_name(u32 crlo, u32 crhi, bool write)
+char const *tms320c6x_disassembler::control_register_name(u32 crlo, bool write)
 {
 	switch (crlo)
 	{
@@ -354,11 +356,20 @@ char const *tms320c6x_disassembler::control_register_name(u32 crlo, u32 crhi, bo
 	}
 }
 
-void tms320c6x_disassembler::decode32(u32 o, u32 pce1, bool header_fp, insn &i)
+void tms320c6x_disassembler::decode32(u32 opcode, u32 header, u32 pce1, insn &i)
+{
+	bool const header_fp = is_header(header);
+	decode32_fields(opcode, pce1, header_fp, i);
+
+	// loads in a protected fetch packet have an implied NOP 4
+	if (header_fp && BIT(header, 20) && is_load(i.op))
+		i.flags |= F_PROT;
+}
+
+void tms320c6x_disassembler::decode32_fields(u32 o, u32 pce1, bool header_fp, insn &i)
 {
 	i = insn();
 	i.size = 4;
-	i.p = BIT(o, 0);
 
 	u32 const s = BIT(o, 1);
 	u32 const side = s ? 32 : 0;
@@ -412,7 +423,9 @@ void tms320c6x_disassembler::decode32(u32 o, u32 pce1, bool header_fp, insn &i)
 		else
 		{
 			if (op == 0xf)
+			{
 				i.op = OP_IDLE;
+			}
 			else
 			{
 				i.op = OP_NOP;
@@ -445,7 +458,9 @@ void tms320c6x_disassembler::decode32(u32 o, u32 pce1, bool header_fp, insn &i)
 					i.scaled = BIT(o, 23);
 				}
 				else
+				{
 					i.dst = side + fd;
+				}
 				if (is_pair_access(i.op))
 					i.flags |= F_D_PAIR;
 			}
@@ -602,7 +617,9 @@ void tms320c6x_disassembler::decode32(u32 o, u32 pce1, bool header_fp, insn &i)
 				if (BIT(o, 12))
 					i.flags |= F_CROSS;
 				if (fd == 0)
+				{
 					i.op = OP_B_REG;
+				}
 				else if (fd == 1)
 				{
 					i.op = OP_BNOP_REG;
@@ -738,7 +755,9 @@ void tms320c6x_disassembler::decode32(u32 o, u32 pce1, bool header_fp, insn &i)
 				i.flags |= F_B_CST;
 			}
 			else
+			{
 				i.b = side + f1;
+			}
 			switch (op)
 			{
 			case 0x10: case 0x12: i.op = OP_ADD; break;
@@ -824,7 +843,9 @@ void tms320c6x_disassembler::decode16(u16 o, u32 header, u32 pce1, insn &i)
 					i.op = ldst ? (na ? OP_LDNDW : OP_LDDW) : (na ? OP_STNDW : OP_STDW);
 				}
 				else
+				{
 					i.op = ldst ? OP_LDW : OP_STW;
+				}
 			}
 			else
 			{
@@ -838,7 +859,9 @@ void tms320c6x_disassembler::decode16(u16 o, u32 header, u32 pce1, insn &i)
 				i.flags |= F_D_PAIR;
 			}
 			else
+			{
 				i.dst = t + roff + BIT(o, 4, 3);
+			}
 		};
 
 		if (!BIT(o, 10))
@@ -1275,7 +1298,9 @@ void tms320c6x_disassembler::decode16(u16 o, u32 header, u32 pce1, insn &i)
 			case 0x3: // Uspl/Uspldr
 				i.cst = ((BIT(o, 14) << 3) | BIT(o, 7, 3)) + 1;
 				if (!BIT(o, 15))
+				{
 					i.op = BIT(o, 0) ? OP_SPLOOPD : OP_SPLOOP;
+				}
 				else
 				{
 					i.op = OP_SPLOOPD;
@@ -1332,7 +1357,9 @@ void tms320c6x_disassembler::decode16(u16 o, u32 header, u32 pce1, insn &i)
 				i.flags |= F_D_PAIR;
 			}
 			else
+			{
 				i.op = ld ? OP_LDW : OP_STW;
+			}
 			i.mode = ld ? AM_PREINC : AM_POSTDEC;
 			if (BIT(header, 20) && ld)
 				i.flags |= F_PROT;
@@ -1411,9 +1438,13 @@ void tms320c6x_disassembler::format(std::ostream &stream, insn const &i)
 			ops = b() + "," + cst(-i.cst) + "," + d();
 		}
 		else if (compact)
+		{
 			ops = b() + "," + a() + "," + d();
+		}
 		else
+		{
 			ops = a() + "," + b() + "," + d();
+		}
 	}
 	else if (((op == OP_SUB) || (op == OP_SUB_IIL)) && !(i.flags & (F_A_CST | F_B_CST)) && (i.a == i.b))
 	{
@@ -1511,14 +1542,14 @@ void tms320c6x_disassembler::format(std::ostream &stream, insn const &i)
 
 		case OP_MVC_TO:
 			{
-				char const *const name = control_register_name(i.cst, i.cst2, true);
+				char const *const name = control_register_name(i.cst, true);
 				ops = b() + "," + (name ? name : util::string_format("CR%u", i.cst));
 			}
 			break;
 
 		case OP_MVC_FROM:
 			{
-				char const *const name = control_register_name(i.cst, i.cst2, false);
+				char const *const name = control_register_name(i.cst, false);
 				ops = std::string(name ? name : util::string_format("CR%u", i.cst)) + "," + d();
 			}
 			break;
@@ -1592,7 +1623,7 @@ offs_t tms320c6x_disassembler::disassemble(std::ostream &stream, offs_t pc, data
 	if (!is_header(header))
 	{
 		insn i;
-		decode32(opcodes.r32(pc & ~u32(3)), fp, false, i);
+		decode32(opcodes.r32(pc & ~u32(3)), 0, fp, i);
 
 		// previous instruction's p-bit
 		bool const prev_p = offset ? BIT(opcodes.r32(pc - 4), 0) : last_p(fp, opcodes);
@@ -1629,9 +1660,13 @@ offs_t tms320c6x_disassembler::disassemble(std::ostream &stream, offs_t pc, data
 	// p-bit of the previous instruction in this fetch packet
 	bool prev_p = false;
 	if (!offset)
+	{
 		prev_p = last_p(fp, opcodes);
+	}
 	else if (compact && BIT(pc, 1))
+	{
 		prev_p = BIT(header, word * 2);
+	}
 	else if (word)
 	{
 		if (BIT(header, 21 + word - 1))
@@ -1644,12 +1679,12 @@ offs_t tms320c6x_disassembler::disassemble(std::ostream &stream, offs_t pc, data
 
 	insn i;
 	if (compact)
+	{
 		decode16(opcodes.r16(pc & ~u32(1)), header, fp, i);
+	}
 	else
 	{
-		decode32(opcodes.r32(pc & ~u32(3)), fp, true, i);
-		if (BIT(header, 20) && is_load(i.op))
-			i.flags |= F_PROT;
+		decode32(opcodes.r32(pc & ~u32(3)), header, fp, i);
 	}
 
 	if (i.op == OP_INVALID)
@@ -1660,7 +1695,9 @@ offs_t tms320c6x_disassembler::disassemble(std::ostream &stream, offs_t pc, data
 			util::stream_format(stream, ".word 0x%08x", opcodes.r32(pc & ~u32(3)));
 	}
 	else
+	{
 		format(stream, i);
+	}
 
 	return (compact ? 2 : 4) | SUPPORTED;
 }

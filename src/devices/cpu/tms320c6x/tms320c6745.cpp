@@ -179,8 +179,10 @@ void tms320c6745_device::event(u32 n)
 
 	// the interrupt selector routes one event to each of INT4-INT15
 	for (u32 line = 4; line < 16; line++)
+	{
 		if (BIT(m_intmux[(line - 4) >> 2], ((line - 4) & 3) * 8, 7) == n)
 			interrupt_pulse(line);
+	}
 
 	if (n >= 4)
 		update_combined();
@@ -199,15 +201,19 @@ void tms320c6745_device::update_combined()
 			event(g);
 		}
 		else if (!active)
+		{
 			m_combined &= ~(1 << g);
+		}
 	}
 }
 
 void tms320c6745_device::evtset_w(offs_t offset, u32 data)
 {
 	for (u32 b = 0; b < 32; b++)
+	{
 		if (BIT(data, b))
 			event(offset * 32 + b);
+	}
 }
 
 void tms320c6745_device::evtclr_w(offs_t offset, u32 data)

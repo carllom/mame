@@ -101,8 +101,10 @@ void tms320c6745_edma_device::device_reset()
 	m_quepri = 0;
 	m_busy = false;
 	if (m_irq_state)
+	{
 		for (u32 r = 0; r < 4; r++)
 			m_region_irq_cb[r](0);
+	}
 	m_irq_state = 0;
 }
 

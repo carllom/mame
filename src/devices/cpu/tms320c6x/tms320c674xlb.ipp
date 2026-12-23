@@ -18,7 +18,7 @@
 #pragma once
 
 
-inline u32 tms320c674x_device::unit_mask(u8 unit)
+constexpr u32 tms320c674x_device::unit_mask(u8 unit)
 {
 	switch (unit)
 	{

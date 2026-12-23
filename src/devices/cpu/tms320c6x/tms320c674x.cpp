@@ -34,6 +34,7 @@
 
 #include "emu.h"
 #include "tms320c674x.h"
+#include "tms320c674xlb.ipp"
 
 #include <algorithm>
 #include <bit>
@@ -45,8 +46,6 @@
 #define VERBOSE (0)
 #include "logmacro.h"
 
-#include "tms320c674xlb.ipp"
-
 
 void tms320c674x_device::lb_decode(loop_buffer &lb)
 {
@@ -57,7 +56,7 @@ void tms320c674x_device::lb_decode(loop_buffer &lb)
 		if (e.size == 2)
 			dasm::decode16(e.opcode, e.header, e.pce1, lb.decoded[n]);
 		else
-			dasm::decode32(e.opcode, e.pce1, dasm::is_header(e.header), lb.decoded[n]);
+			dasm::decode32(e.opcode, e.header, e.pce1, lb.decoded[n]);
 	}
 }
 
@@ -66,7 +65,8 @@ struct tms320c674x_device::lb_cpu_env
 {
 	tms320c674x_device &cpu;
 
-	template <typename... Params> void log(Params &&... args) { if (VERBOSE & LOG_SPLOOP) cpu.logerror(std::forward<Params>(args)...); }
+	tms320c674x_device &device() { return cpu; }
+	template <typename... Params> void log(Params &&... args) { LOGMASKED(LOG_SPLOOP, std::forward<Params>(args)...); }
 	template <typename... Params> void error(Params &&... args) { cpu.logerror(std::forward<Params>(args)...); }
 	u32 ilc() const { return cpu.m_core->ilc; }
 
@@ -541,7 +541,9 @@ void tms320c674x_device::tick()
 			m_core->branch_target[n] = m_core->branch_target[m_core->branches];
 		}
 		else
+		{
 			n++;
+		}
 	}
 }
 
@@ -551,19 +553,6 @@ bool tms320c674x_device::condition(insn const &i) const
 		return true;
 	bool const zero = !m_core->r[i.creg - 1];
 	return i.z ? zero : !zero;
-}
-
-u32 tms320c674x_device::ep_index(u32 pc)
-{
-	// consecutive word-aligned packets use consecutive entries, halfword-aligned ones the other half
-	return ((pc >> 2) ^ (BIT(pc, 1) << (EP_CACHE_BITS - 1))) & (EP_CACHE_SIZE - 1);
-}
-
-u32 tms320c674x_device::code_region(u32 address)
-{
-	// the internal memories' local addresses 0x00xx_xxxx alias their global addresses 0x11xx_xxxx
-	u32 const region = address >> 24;
-	return region ? region : 0x11;
 }
 
 u32 const *tms320c674x_device::code_gen(u32 address)
@@ -630,19 +619,7 @@ u32 tms320c674x_device::decode_ep(u32 pc, ep_cache_entry &e)
 		{
 			pc &= ~u32(3);
 			u32 const op = m_cache.read_dword(pc);
-			dasm::decode32(op, fp, header_fp, i);
-			if (header_fp && BIT(header, 20))
-			{
-				switch (i.op)
-				{
-				case dasm::OP_LDB: case dasm::OP_LDBU: case dasm::OP_LDH: case dasm::OP_LDHU:
-				case dasm::OP_LDW: case dasm::OP_LDNW: case dasm::OP_LDDW: case dasm::OP_LDNDW:
-					i.flags |= dasm::F_PROT;
-					break;
-				default:
-					break;
-				}
-			}
+			dasm::decode32(op, header_fp ? header : 0, fp, i);
 			p = BIT(op, 0);
 			last = pc;
 			e.raw[count] = op;
@@ -695,7 +672,12 @@ void tms320c674x_device::step()
 		check_interrupts();
 		if (m_core->idle)
 		{
-			m_core->icount -= std::max(m_core->icount, 0);
+			// with nothing in flight, the rest of the time slice passes at once
+			if (!m_core->branches && !m_core->wb_total && !m_lb.active && (m_core->icount > 1))
+			{
+				m_core->cycle += m_core->icount - 1;
+				m_core->icount = 1;
+			}
 			tick();
 			return;
 		}
@@ -709,7 +691,9 @@ void tms320c674x_device::step()
 
 	bool fetched = false;
 	if (m_core->nop_cycles)
+	{
 		m_core->nop_cycles--;
+	}
 	else if (!m_lb.active || m_lb.fetch)
 	{
 		check_interrupts();
@@ -788,7 +772,9 @@ void tms320c674x_device::step()
 					m_program.write_byte(s.address + b, u8(s.data >> (b * 8)));
 			}
 			else
+			{
 				m_program.write_dword(s.address & ~3U, u32(s.data));
+			}
 			break;
 		case 8:
 			if (s.unaligned)
@@ -953,7 +939,7 @@ u32 tms320c674x_device::address(insn const &i, u32 shift, u32 &base)
 		if (!mode || (mode == 3))
 			return result;
 		u32 const bk = BIT(m_core->amr, (mode == 1) ? 16 : 21, 5);
-		u32 const size_mask = u32((u64(2) << bk) - 1);
+		u32 const size_mask = make_bitmask<u32>(bk + 1);
 		return (b & ~size_mask) | (result & size_mask);
 	};
 
@@ -1026,20 +1012,6 @@ u64 tms320c674x_device::load(insn const &i, u32 addr)
 //**************************************************************************
 
 // denormal operands count as zero
-float tms320c674x_device::sp_in(u32 value)
-{
-	if (!(value & 0x7f80'0000))
-		value &= 0x8000'0000;
-	return std::bit_cast<float>(value);
-}
-
-double tms320c674x_device::dp_in(u64 value)
-{
-	if (!(value & 0x7ff0'0000'0000'0000U))
-		value &= 0x8000'0000'0000'0000U;
-	return std::bit_cast<double>(value);
-}
-
 // denormal results become zero, NaN results are all ones
 u32 tms320c674x_device::sp_result(float value)
 {
@@ -1111,36 +1083,42 @@ u64 tms320c674x_device::mpydp(u32 const (&w)[8])
 
 namespace {
 
-s32 saturate32(s64 v, bool &sat)
+constexpr s32 saturate32(s64 v, bool &sat)
 {
-	if (v > 0x7fff'ffffLL) { sat = true; return 0x7fff'ffff; }
-	if (v < -0x8000'0000LL) { sat = true; return s32(0x8000'0000); }
+	if ((v > 0x7fff'ffffLL) || (v < -0x8000'0000LL))
+	{
+		sat = true;
+		return (v < 0) ? s32(0x8000'0000) : 0x7fff'ffff;
+	}
 	return s32(v);
 }
 
-s64 saturate40(s64 v, bool &sat)
+constexpr s64 saturate40(s64 v, bool &sat)
 {
 	constexpr s64 MAX = (s64(1) << 39) - 1;
 	constexpr s64 MIN = -(s64(1) << 39);
-	if (v > MAX) { sat = true; return MAX; }
-	if (v < MIN) { sat = true; return MIN; }
+	if ((v > MAX) || (v < MIN))
+	{
+		sat = true;
+		return (v < 0) ? MIN : MAX;
+	}
 	return v;
 }
 
-s32 sat16(s32 v) { return std::clamp<s32>(v, -0x8000, 0x7fff); }
-u32 lo16(u32 v) { return v & 0xffff; }
-u32 hi16(u32 v) { return v >> 16; }
-s32 slo16(u32 v) { return s16(v); }
-s32 shi16(u32 v) { return s16(v >> 16); }
+constexpr s32 sat16(s32 v) { return std::clamp<s32>(v, -0x8000, 0x7fff); }
+constexpr u32 lo16(u32 v) { return v & 0xffff; }
+constexpr u32 hi16(u32 v) { return v >> 16; }
+constexpr s32 slo16(u32 v) { return s16(v); }
+constexpr s32 shi16(u32 v) { return s16(v >> 16); }
 
 template <typename F>
-u32 lanes16(u32 a, u32 b, F f)
+constexpr u32 lanes16(u32 a, u32 b, F f)
 {
 	return (u32(f(a >> 16, b >> 16) & 0xffff) << 16) | (f(a & 0xffff, b & 0xffff) & 0xffff);
 }
 
 template <typename F>
-u32 lanes8(u32 a, u32 b, F f)
+constexpr u32 lanes8(u32 a, u32 b, F f)
 {
 	u32 r = 0;
 	for (u32 n = 0; n < 4; n++)
@@ -1156,28 +1134,28 @@ s32 float_to_int(double v, bool truncate)
 		v = std::nearbyint(v);
 	else
 		v = std::trunc(v);
-	if (v >= 2147483648.0)
+	if (v >= 2'147'483'648.0)
 		return 0x7fff'ffff;
-	if (v < -2147483648.0)
+	if (v < -2'147'483'648.0)
 		return s32(0x8000'0000);
 	return s32(v);
 }
 
-u32 norm32(u32 v)
+constexpr u32 norm32(u32 v)
 {
 	u32 const x = v ^ u32(s32(v) >> 31);
 	return std::countl_zero(x) - 1;
 }
 
 // sum of the products of the signed halfwords
-s64 dot2(u32 a, u32 b) { return s64(shi16(a) * shi16(b)) + (slo16(a) * slo16(b)); }
+constexpr s64 dot2(u32 a, u32 b) { return s64(shi16(a) * shi16(b)) + (slo16(a) * slo16(b)); }
 
 // round to the upper halfword
-u32 round_hi16(s64 v, bool &sat) { return hi16(saturate32(v + 0x8000, sat)); }
+constexpr u32 round_hi16(s64 v, bool &sat) { return hi16(saturate32(v + 0x8000, sat)); }
 
 // Galois field multiply by the given number of bits of b, starting from bit top;
 // poly is added when a bit is shifted out of msb
-u32 gf_multiply(u32 a, u32 b, u32 top, u32 bits, u32 msb, u32 poly)
+constexpr u32 gf_multiply(u32 a, u32 b, u32 top, u32 bits, u32 msb, u32 poly)
 {
 	u32 r = 0;
 	for (u32 n = 0; n < bits; n++)
@@ -1445,7 +1423,7 @@ void tms320c674x_device::execute(insn const &i, u32 pce1, u32 next_pc)
 			}
 			u32 mask = 0;
 			if (cstb >= csta)
-				mask = u32((u64(2) << (cstb - csta)) - 1) << csta;
+				mask = make_bitmask<u32>(cstb - csta + 1) << csta;
 			write(d, (i.op == dasm::OP_SET) ? (m_core->r[i.a] | mask) : (m_core->r[i.a] & ~mask));
 		}
 		break;
@@ -1520,7 +1498,7 @@ void tms320c674x_device::execute(insn const &i, u32 pce1, u32 next_pc)
 		}
 		break;
 	case dasm::OP_SPACK2:
-		write(d, (u32(sat16(std::clamp<s32>(s32(src_a(i)), -0x8000, 0x7fff)) & 0xffff) << 16) | (u32(std::clamp<s32>(s32(src_b(i)), -0x8000, 0x7fff)) & 0xffff));
+		write(d, (u32(sat16(s32(src_a(i))) & 0xffff) << 16) | (u32(sat16(s32(src_b(i)))) & 0xffff));
 		break;
 	case dasm::OP_SPACKU4:
 		{
@@ -1604,8 +1582,10 @@ void tms320c674x_device::execute(insn const &i, u32 pce1, u32 next_pc)
 		{
 			u32 r = 0;
 			for (u32 n = 0; n < 4; n++)
+			{
 				if (BIT(m_core->r[i.b], n))
 					r |= 0xffU << (n * 8);
+			}
 			write(d, r, 1);
 		}
 		break;
@@ -1698,7 +1678,9 @@ void tms320c674x_device::execute(insn const &i, u32 pce1, u32 next_pc)
 				sat = true;
 			}
 			else
+			{
 				write(d, u32((s64(a) * b) >> 31), 3);
+			}
 		}
 		break;
 	case dasm::OP_MPY2:
@@ -1785,7 +1767,9 @@ void tms320c674x_device::execute(insn const &i, u32 pce1, u32 next_pc)
 				write(d & ~1U, saturate32(even, sat), 3);
 			}
 			else
+			{
 				write(d, (round_hi16(odd, sat) << 16) | round_hi16(even, sat), 3);
+			}
 		}
 		break;
 	case dasm::OP_GMPY:

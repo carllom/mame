@@ -90,9 +90,8 @@ public:
 	static constexpr u16 F_D_PAIR = 1 << 4;  // dst is a register pair
 	static constexpr u16 F_CROSS = 1 << 5;   // a source uses the cross path
 	static constexpr u16 F_NOA = 1 << 6;     // no a operand (unary)
-	static constexpr u16 F_NOD = 1 << 7;     // no destination
-	static constexpr u16 F_PROT = 1 << 8;    // load in a protected fetch packet (implied NOP 4)
-	static constexpr u16 F_COMPACT = 1 << 9; // 16-bit compact instruction
+	static constexpr u16 F_PROT = 1 << 7;    // load in a protected fetch packet (implied NOP 4)
+	static constexpr u16 F_COMPACT = 1 << 8; // 16-bit compact instruction
 
 	// load/store addressing
 	enum : u8
@@ -112,7 +111,6 @@ public:
 		u8 unit = UNIT_NONE;
 		u8 creg = 0;        // condition register + 1, or 0 for unconditional
 		bool z = false;     // condition is "register is zero"
-		bool p = false;     // next instruction executes in parallel
 		u8 size = 4;        // 2 or 4 bytes
 		u16 flags = 0;
 		u8 dst = 0;         // destination (data register for loads and stores)
@@ -131,13 +129,14 @@ public:
 	virtual u32 opcode_alignment() const override;
 	virtual offs_t disassemble(std::ostream &stream, offs_t pc, data_buffer const &opcodes, data_buffer const &params) override;
 
-	static bool is_header(u32 word) { return (word >> 28) == 0xe; }
-	static void decode32(u32 opcode, u32 pce1, bool header_fp, insn &i);
+	static constexpr bool is_header(u32 word) { return (word >> 28) == 0xe; }
+	static void decode32(u32 opcode, u32 header, u32 pce1, insn &i); // header is 0 outside header-based fetch packets
 	static void decode16(u16 opcode, u32 header, u32 pce1, insn &i);
 	static char const *mnemonic(op_t op);
-	static char const *control_register_name(u32 crlo, u32 crhi, bool write);
+	static char const *control_register_name(u32 crlo, bool write);
 
 private:
+	static void decode32_fields(u32 opcode, u32 pce1, bool header_fp, insn &i);
 	static std::string reg_name(u32 r, bool pair);
 	static void format(std::ostream &stream, insn const &i);
 };

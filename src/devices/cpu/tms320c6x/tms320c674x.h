@@ -9,11 +9,11 @@
 
 #include "cpu/drcuml.h"
 
+#include <bit>
+
+// interrupt inputs: INT4-INT15 use input lines 4-15, NMI is INPUT_LINE_NMI
 class tms320c674x_device : public cpu_device
 {
-public:
-	// interrupt inputs: INT4-INT15 use input lines 4-15, NMI is INPUT_LINE_NMI
-
 protected:
 	enum
 	{
@@ -114,6 +114,16 @@ private:
 	static constexpr u32 CODE_PAGE_SHIFT = 8;
 	static constexpr u32 CODE_PAGES = 1U << (24 - CODE_PAGE_SHIFT); // per 16 MB region
 
+	// memory the recompiled code accesses directly
+	struct fast_ram
+	{
+		u32 start;
+		u32 size;
+		u8 *base;
+		bool writable;
+		u32 *gen;      // code page write generations for its region
+	};
+
 	struct internal_state
 	{
 		// register files
@@ -177,7 +187,7 @@ private:
 		u32 drc_shuffle[256] = { };     // for moving values between loop states
 	};
 
-	struct lb_entry
+	struct lb_entry // trivial: the recompiler copies these into its cache
 	{
 		u32 opcode;
 		u32 header;
@@ -196,7 +206,7 @@ private:
 		bool loading = false;
 		bool draining = false;
 		bool fetch = true;
-		u8 kind = 0;            // OP_SPLOOP, OP_SPLOOPD or OP_SPLOOPW
+		u16 kind = 0;           // OP_SPLOOP, OP_SPLOOPD or OP_SPLOOPW
 		u8 ii = 1;
 		u8 lbc = 0;
 		u8 loadcnt = 0;
@@ -243,8 +253,17 @@ private:
 	void step();
 	ep_cache_entry const &fetch_ep(u32 pc);
 	u32 decode_ep(u32 pc, ep_cache_entry &e);
-	static u32 ep_index(u32 pc);
-	static u32 code_region(u32 address);
+	static constexpr u32 ep_index(u32 pc)
+	{
+		// consecutive word-aligned packets use consecutive entries, halfword-aligned ones the other half
+		return ((pc >> 2) ^ (BIT(pc, 1) << (EP_CACHE_BITS - 1))) & (EP_CACHE_SIZE - 1);
+	}
+	static constexpr u32 code_region(u32 address)
+	{
+		// the internal memories' local addresses 0x00xx_xxxx alias their global addresses 0x11xx_xxxx
+		u32 const region = address >> 24;
+		return region ? region : 0x11;
+	}
 	u32 const *code_gen(u32 address);
 	void install_code_tap();
 	void code_written(offs_t address);
@@ -254,7 +273,6 @@ private:
 	bool condition(insn const &i) const;
 
 	// register access
-	u32 reg(u32 r) const { return m_core->r[r]; }
 	u32 src_a(insn const &i) const { return (i.flags & dasm::F_A_CST) ? u32(i.cst) : m_core->r[i.a]; }
 	u32 src_b(insn const &i) const { return (i.flags & dasm::F_B_CST) ? u32(i.cst) : m_core->r[i.b]; }
 	u64 pair(u32 r) const { return (u64(m_core->r[r | 1]) << 32) | m_core->r[r & ~1]; }
@@ -301,7 +319,7 @@ private:
 	template <typename Env> bool sploop_reload_condition(loop_buffer const &lb, Env &env);
 	template <typename Env> void sploop_reload_test(loop_buffer &lb, Env &env);
 	template <typename Env> bool sploop_interruptible(loop_buffer const &lb, Env &env);
-	static u32 unit_mask(u8 unit);
+	static constexpr u32 unit_mask(u8 unit);
 	static u32 insn_nops(insn const &i);
 	static void lb_decode(loop_buffer &lb);
 
@@ -341,12 +359,11 @@ private:
 	void drc_boundary(drcuml_block &block, drc_compiler &c, u32 cycle);
 	void drc_commit(drcuml_block &block, drc_compiler &c, u32 cycle);
 	drc_exit *drc_make_exit(drcuml_block &block, drc_compiler &c, u32 boundary, u32 next_pc, u32 nop_cycles, s32 icount_adjust);
-	uml::code_label drc_exit_stub(drcuml_block &block, drc_compiler &c, drc_exit *exit, int code);
+	uml::code_label drc_exit_stub(drc_compiler &c, drc_exit *exit, int code);
 	void drc_irq_check(drcuml_block &block, drc_compiler &c, u32 pc);
 	void drc_count_cycles(drcuml_block &block, drc_compiler &c, u32 cycles, u32 boundary, u32 next_pc, u32 nop_cycles, s32 icount_adjust);
 	void drc_test_branches(drcuml_block &block, drc_compiler &c, uml::code_label taken);
 	void drc_block_end(drcuml_block &block, drc_compiler &c, u32 boundary, uml::parameter target);
-	void drc_packet_body(drcuml_block &block, drc_compiler &c, ep_cache_entry const &e);
 	void drc_packet_list(drcuml_block &block, drc_compiler &c, insn const *ep, u32 const *pce1, u32 count, u32 next_pc, u32 pc);
 	static bool drc_has_sploop(ep_cache_entry const &e);
 	bool drc_compile_sploop(u32 pc);
@@ -354,13 +371,12 @@ private:
 	drc_exit *drc_lb_exit(drcuml_block &block, drc_compiler &c, drc_lb_state const &s, std::vector<drc_flight> const &branches);
 	bool drc_lb_node(drcuml_block &block, drc_compiler &c, drc_lb_graph &g, u32 index);
 	bool drc_lb_successor(drcuml_block &block, drc_compiler &c, drc_lb_graph &g, drc_lb_state next, std::vector<u8> const &actions, std::vector<u32> const &landed, std::vector<drc_pending> const &pending, s16 cond_now);
-	bool drc_insn(drcuml_block &block, drc_compiler &c, drc_packet &p, insn const &i, u32 pce1, u32 next_pc);
+	bool drc_insn(drcuml_block &block, drc_compiler &c, drc_packet &p, insn const &i, u32 next_pc);
 	void drc_fallback(drcuml_block &block, drc_compiler &c, insn const &i, u32 pce1, u32 next_pc, u32 pc);
 	uml::parameter drc_dest(drcuml_block &block, drc_compiler &c, drc_packet &p, u32 r, u32 delay);
 	uml::parameter drc_reg(u32 r) const;
 	uml::parameter drc_src_a(insn const &i) const;
 	uml::parameter drc_src_b(insn const &i) const;
-	void drc_dest_pair(drcuml_block &block, drc_compiler &c, drc_packet &p, u32 r, u32 delay, uml::parameter value);
 	void drc_sp_in(drcuml_block &block, uml::parameter dst, uml::parameter src);
 	void drc_sp_out(drcuml_block &block, uml::parameter value);
 	void drc_dp_in(drcuml_block &block, uml::parameter dst, u32 r);
@@ -368,7 +384,7 @@ private:
 	void drc_late_read(drcuml_block &block, drc_compiler &c, u32 r, u32 cycles, u32 *dst);
 	void drc_dest_dp(drcuml_block &block, drc_compiler &c, drc_packet &p, u32 r, u32 delay, uml::parameter value);
 	void drc_dp_out(drcuml_block &block, uml::parameter value);
-	void drc_address(drcuml_block &block, drc_compiler &c, drc_packet &p, insn const &i, u32 shift);
+	void drc_address(drcuml_block &block, drc_compiler &c, insn const &i, u32 shift);
 	void drc_load(drcuml_block &block, drc_compiler &c, drc_packet &p, insn const &i);
 	void drc_store(drcuml_block &block, drc_compiler &c, drc_packet &p, insn const &i);
 	void drc_branch(drcuml_block &block, drc_compiler &c, drc_packet &p, insn const &i, u32 next_pc);
@@ -376,11 +392,13 @@ private:
 	static u64 drc_reads(insn const &i);
 
 	// floating point
-	u32 sp_result(float value);
-	u64 dp_result(double value);
-	u64 mpydp(u32 const (&w)[8]);
-	static float sp_in(u32 value);
-	static double dp_in(u64 value);
+	static u32 sp_result(float value);
+	static u64 dp_result(double value);
+	static u64 mpydp(u32 const (&w)[8]);
+
+	// denormal inputs are read as zero
+	static constexpr float sp_in(u32 value) { return std::bit_cast<float>((value & 0x7f80'0000) ? value : (value & 0x8000'0000)); }
+	static constexpr double dp_in(u64 value) { return std::bit_cast<double>((value & 0x7ff0'0000'0000'0000U) ? value : (value & 0x8000'0000'0000'0000U)); }
 
 	address_space_config m_program_config;
 	memory_access<32, 2, 0, ENDIANNESS_LITTLE>::cache m_cache;
@@ -419,16 +437,7 @@ private:
 	drc_suspend const *m_drc_suspended; // where the last time slice ended in a compiled loop
 	u32 m_drc_next_resume;
 
-	// memory the recompiled code accesses directly
-	struct fast_ram
-	{
-		u32 start;
-		u32 size;
-		u8 *base;
-		bool writable;
-		u32 *gen;      // code page write generations for its region
-	};
-	std::vector<fast_ram> m_fast_ram;
+	std::vector<fast_ram> m_fast_ram; // memory the recompiled code accesses directly
 
 	// decoded execute packets, checked against the code page write generations before use
 	std::unique_ptr<ep_cache_entry []> m_ep_cache;
@@ -443,7 +452,6 @@ private:
 
 	// loop buffer
 	loop_buffer m_lb;
-
 };
 
 #endif // MAME_CPU_TMS320C6X_TMS320C674X_H

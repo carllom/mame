@@ -42,6 +42,11 @@
 #include <map>
 #include <string>
 
+#define LOG_RAM (1U << 1)
+
+#define VERBOSE (0)
+#include "logmacro.h"
+
 
 namespace {
 
@@ -50,8 +55,6 @@ enum
 {
 	EXECUTE_OUT_OF_CYCLES = 0,
 	EXECUTE_MISSING_CODE,
-	EXECUTE_UNMAPPED_CODE,
-	EXECUTE_RESET_CACHE,
 	EXECUTE_INTERPRET,      // run one cycle in the interpreter
 	EXECUTE_CONTINUE        // run the interpreter until no branch is in flight
 };
@@ -583,11 +586,6 @@ void tms320c674x_device::execute_run_drc()
 		case EXECUTE_INTERPRET:
 			step();
 			break;
-		case EXECUTE_UNMAPPED_CODE:
-			throw emu_fatalerror("%s: attempted to execute unmapped code at %08x\n", tag(), m_core->pc);
-		case EXECUTE_RESET_CACHE:
-			drc_flush_cache();
-			break;
 		default:
 			break;
 		}
@@ -675,7 +673,7 @@ void tms320c674x_device::drc_find_fast_ram()
 			code_gen(r.start);
 			r.gen = m_code_gen[code_region(r.start)].get();
 		}
-		logerror("recompiler %s %08x-%08x\n", r.writable ? "RAM" : "ROM", r.start, r.start + r.size - 1);
+		LOGMASKED(LOG_RAM, "direct %s %08x-%08x\n", r.writable ? "RAM" : "ROM", r.start, r.start + r.size - 1);
 	}
 }
 
@@ -878,7 +876,7 @@ void tms320c674x_device::drc_compile_block(u32 pc)
 					break;
 				}
 
-				drc_packet_body(block, c, e);
+				drc_packet_list(block, c, e.ep, e.pce1, e.count, e.next, e.pc);
 
 				// TSR.SPLX clears at the end of a cycle with no branch in flight
 				if (!c.splx_clear && !c.branch_taken())
@@ -915,7 +913,7 @@ void tms320c674x_device::drc_compile_block(u32 pc)
 					uml::code_label const skip = c.label();
 					if (b.pred >= 0)
 					{
-						UML_CMP(block, uml::mem(&m_core->drc_pred[b.pred]), 0);
+						UML_TEST(block, uml::mem(&m_core->drc_pred[b.pred]), uml::mem(&m_core->drc_pred[b.pred]));
 						UML_JMPc(block, uml::COND_E, skip);
 					}
 
@@ -923,7 +921,7 @@ void tms320c674x_device::drc_compile_block(u32 pc)
 					drc_exit *const exit = (c.branches.size() > 1) ? drc_make_exit(block, c, landing, e.next, 0, 0) : nullptr;
 					c.branches.erase(c.branches.begin());
 					if (exit)
-						drc_test_branches(block, c, drc_exit_stub(block, c, exit, EXECUTE_CONTINUE));
+						drc_test_branches(block, c, drc_exit_stub(c, exit, EXECUTE_CONTINUE));
 					drc_block_end(block, c, landing, target);
 
 					if (b.pred < 0)
@@ -953,11 +951,11 @@ void tms320c674x_device::drc_compile_block(u32 pc)
 					// not while a branch is in flight
 					for (s16 const pred : s.branch_preds)
 					{
-						UML_CMP(block, uml::mem(&m_core->drc_pred[pred]), 0);
+						UML_TEST(block, uml::mem(&m_core->drc_pred[pred]), uml::mem(&m_core->drc_pred[pred]));
 						UML_JMPc(block, uml::COND_NE, s.resume);
 					}
 					UML_CALLC(block, &drc_funcs::poll_irq, this);
-					UML_CMP(block, uml::mem(&m_core->drc_arg0), 0);
+					UML_TEST(block, uml::mem(&m_core->drc_arg0), uml::mem(&m_core->drc_arg0));
 					UML_JMPc(block, uml::COND_E, s.resume);
 				}
 				UML_CALLC(block, &drc_funcs::leave, s.exit);
@@ -1000,7 +998,7 @@ void tms320c674x_device::drc_boundary(drcuml_block &block, drc_compiler &c, u32 
 		d->to = std::min(cycle, c.queue_until);
 
 		uml::code_label const skip = c.label();
-		UML_CMP(block, uml::mem(&m_core->wb_total), 0);
+		UML_TEST(block, uml::mem(&m_core->wb_total), uml::mem(&m_core->wb_total));
 		UML_JMPc(block, uml::COND_E, skip);
 		UML_CALLC(block, &drc_funcs::drain, d);
 		UML_LABEL(block, skip);
@@ -1022,7 +1020,7 @@ void tms320c674x_device::drc_commit(drcuml_block &block, drc_compiler &c, u32 cy
 		}
 		else
 		{
-			UML_CMP(block, uml::mem(&m_core->drc_pred[it->pred]), 0);
+			UML_TEST(block, uml::mem(&m_core->drc_pred[it->pred]), uml::mem(&m_core->drc_pred[it->pred]));
 			UML_MOVc(block, uml::COND_NE, drc_reg(it->reg), uml::mem(&m_core->drc_tmp[it->tmp]));
 		}
 	}
@@ -1070,7 +1068,7 @@ tms320c674x_device::drc_exit *tms320c674x_device::drc_make_exit(drcuml_block &bl
 	return e;
 }
 
-uml::code_label tms320c674x_device::drc_exit_stub(drcuml_block &block, drc_compiler &c, drc_exit *exit, int code)
+uml::code_label tms320c674x_device::drc_exit_stub(drc_compiler &c, drc_exit *exit, int code)
 {
 	drc_compiler::stub &s = c.stubs.emplace_back();
 	s.label = c.label();
@@ -1086,7 +1084,7 @@ void tms320c674x_device::drc_irq_check(drcuml_block &block, drc_compiler &c, u32
 {
 	// the interpreter takes an interrupt when one is pending at the start of a packet
 	drc_exit *const exit = drc_make_exit(block, c, c.cycle, pc, 0, 0);
-	uml::code_label const check = drc_exit_stub(block, c, exit, EXECUTE_INTERPRET);
+	uml::code_label const check = drc_exit_stub(c, exit, EXECUTE_INTERPRET);
 	uml::code_label const resume = c.label();
 	drc_compiler::stub &s = c.stubs.back();
 	s.irq = true;
@@ -1094,7 +1092,7 @@ void tms320c674x_device::drc_irq_check(drcuml_block &block, drc_compiler &c, u32
 	for (drc_flight const &b : c.branches)
 		s.branch_preds.push_back(b.pred);
 
-	UML_CMP(block, uml::mem(&m_core->irq_poll), 0);
+	UML_TEST(block, uml::mem(&m_core->irq_poll), uml::mem(&m_core->irq_poll));
 	UML_JMPc(block, uml::COND_NE, check);
 	UML_LABEL(block, resume);
 }
@@ -1104,7 +1102,7 @@ void tms320c674x_device::drc_count_cycles(drcuml_block &block, drc_compiler &c, 
 	// out of cycles: the interpreter finishes any NOP cycles
 	UML_SUB(block, uml::mem(&m_core->icount), uml::mem(&m_core->icount), cycles);
 	drc_exit *const exit = drc_make_exit(block, c, boundary, next_pc, nop_cycles, icount_adjust);
-	UML_JMPc(block, uml::COND_LE, drc_exit_stub(block, c, exit, EXECUTE_OUT_OF_CYCLES));
+	UML_JMPc(block, uml::COND_LE, drc_exit_stub(c, exit, EXECUTE_OUT_OF_CYCLES));
 }
 
 void tms320c674x_device::drc_test_branches(drcuml_block &block, drc_compiler &c, uml::code_label taken)
@@ -1117,7 +1115,7 @@ void tms320c674x_device::drc_test_branches(drcuml_block &block, drc_compiler &c,
 			UML_JMP(block, taken);
 			return;
 		}
-		UML_CMP(block, uml::mem(&m_core->drc_pred[b.pred]), 0);
+		UML_TEST(block, uml::mem(&m_core->drc_pred[b.pred]), uml::mem(&m_core->drc_pred[b.pred]));
 		UML_JMPc(block, uml::COND_NE, taken);
 	}
 }
@@ -1458,7 +1456,14 @@ tms320c674x_device::drc_exit *tms320c674x_device::drc_lb_exit(drcuml_block &bloc
 
 	if (s.lb.active)
 	{
-		std::string layout(reinterpret_cast<char const *>(s.lb.entry), sizeof(lb_entry) * s.lb.count);
+		// the valid flags are kept in the snapshot
+		std::string layout;
+		for (u32 n = 0; n < s.lb.count; n++)
+		{
+			lb_entry const &e = s.lb.entry[n];
+			u32 const fields[] = { e.opcode, e.header, e.pce1, e.size | (u32(e.slot) << 8) | (u32(e.loadcnt) << 16) };
+			layout.append(reinterpret_cast<char const *>(fields), sizeof(fields));
+		}
 		auto it = c.layouts.find(layout);
 		if (it == c.layouts.end())
 		{
@@ -1523,7 +1528,9 @@ bool tms320c674x_device::drc_compile_sploop(u32 pc)
 			while (!g.work.empty())
 			{
 				if ((g.nodes.size() > MAX_LOOP_NODES) || (c.estimate > (LOOP_BLOCK_SIZE - (LOOP_BLOCK_SIZE / 16) - (c.pages.size() * 3))))
+				{
 					failed = true;
+				}
 				else
 				{
 					u32 const n = g.work.front();
@@ -1548,7 +1555,7 @@ bool tms320c674x_device::drc_compile_sploop(u32 pc)
 				if (s.irq)
 				{
 					UML_CALLC(block, &drc_funcs::poll_irq, this);
-					UML_CMP(block, uml::mem(&m_core->drc_arg0), 0);
+					UML_TEST(block, uml::mem(&m_core->drc_arg0), uml::mem(&m_core->drc_arg0));
 					UML_JMPc(block, uml::COND_E, s.resume);
 				}
 				if (s.suspend)
@@ -1597,7 +1604,7 @@ bool tms320c674x_device::drc_lb_node(drcuml_block &block, drc_compiler &c, drc_l
 	c.estimate += 50 + (3 * c.pending.size());
 	// out of cycles, or the interpreter has to run this cycle
 	drc_exit *const exit = drc_lb_exit(block, c, s, s.branches);
-	code_label const out = drc_exit_stub(block, c, exit, EXECUTE_OUT_OF_CYCLES);
+	code_label const out = drc_exit_stub(c, exit, EXECUTE_OUT_OF_CYCLES);
 	if (!s.clean())
 	{
 		drc_suspend *const suspend = m_drcuml->cache_alloc_transient<drc_suspend>();
@@ -1610,7 +1617,7 @@ bool tms320c674x_device::drc_lb_node(drcuml_block &block, drc_compiler &c, drc_l
 		UML_HASH(block, MODE_LOOP, m_drc_next_resume);
 		m_drc_next_resume += 2; // the hash table ignores bit 0
 	}
-	code_label const leave = drc_exit_stub(block, c, exit, EXECUTE_INTERPRET);
+	code_label const leave = drc_exit_stub(c, exit, EXECUTE_INTERPRET);
 	UML_CMP(block, mem(&m_core->icount), 0);
 	UML_JMPc(block, COND_LE, out);
 
@@ -1678,7 +1685,7 @@ bool tms320c674x_device::drc_lb_node(drcuml_block &block, drc_compiler &c, drc_l
 	d->from = 0;
 	d->to = 0;
 	code_label const drained = c.label();
-	UML_CMP(block, mem(&m_core->wb_total), 0);
+	UML_TEST(block, mem(&m_core->wb_total), mem(&m_core->wb_total));
 	UML_JMPc(block, COND_E, drained);
 	UML_CALLC(block, &drc_funcs::drain, d);
 	UML_LABEL(block, drained);
@@ -1703,13 +1710,13 @@ bool tms320c674x_device::drc_lb_node(drcuml_block &block, drc_compiler &c, drc_l
 			UML_JMPc(block, COND_NZ, leave);
 			break;
 		case drc_lb_check::RILC_ZERO:
-			UML_CMP(block, mem(&m_core->rilc), 0);
+			UML_TEST(block, mem(&m_core->rilc), mem(&m_core->rilc));
 			UML_JMPc(block, COND_E, leave);
 			break;
 		case drc_lb_check::INTERRUPT:
 			{
 				code_label const skip = c.label();
-				UML_CMP(block, mem(&m_core->irq_poll), 0);
+				UML_TEST(block, mem(&m_core->irq_poll), mem(&m_core->irq_poll));
 				UML_JMPc(block, COND_E, skip);
 				if (k.check_ilc)
 				{
@@ -1718,7 +1725,7 @@ bool tms320c674x_device::drc_lb_node(drcuml_block &block, drc_compiler &c, drc_l
 					UML_JMPc(block, COND_B, skip);
 				}
 				UML_CALLC(block, &drc_funcs::poll_irq, this);
-				UML_CMP(block, mem(&m_core->drc_arg0), 0);
+				UML_TEST(block, mem(&m_core->drc_arg0), mem(&m_core->drc_arg0));
 				UML_JMPc(block, COND_NE, leave);
 				UML_LABEL(block, skip);
 			}
@@ -1732,7 +1739,7 @@ bool tms320c674x_device::drc_lb_node(drcuml_block &block, drc_compiler &c, drc_l
 	if (shifts && s.lb.creg)
 	{
 		cond_now = c.pred();
-		UML_CMP(block, drc_reg(s.lb.creg - 1), 0);
+		UML_TEST(block, drc_reg(s.lb.creg - 1), drc_reg(s.lb.creg - 1));
 		UML_SETc(block, s.lb.z ? COND_E : COND_NE, mem(&m_core->drc_pred[cond_now]));
 	}
 	std::vector<std::pair<drc_lb_decision, s16> > values;
@@ -1803,7 +1810,7 @@ bool tms320c674x_device::drc_lb_node(drcuml_block &block, drc_compiler &c, drc_l
 		while ((split < last) && !leaves[split].answers[depth])
 			split++;
 		code_label const taken = c.label();
-		UML_CMP(block, mem(&m_core->drc_pred[value(l.decisions[depth])]), 0);
+		UML_TEST(block, mem(&m_core->drc_pred[value(l.decisions[depth])]), mem(&m_core->drc_pred[value(l.decisions[depth])]));
 		UML_JMPc(block, COND_NE, taken);
 		if ((split > first) && !self(self, first, split, depth + 1))
 			return false;
@@ -2050,11 +2057,6 @@ uml::parameter tms320c674x_device::drc_dest(drcuml_block &block, drc_compiler &c
 	return uml::mem(&m_core->drc_tmp[tmp]);
 }
 
-void tms320c674x_device::drc_packet_body(drcuml_block &block, drc_compiler &c, ep_cache_entry const &e)
-{
-	drc_packet_list(block, c, e.ep, e.pce1, e.count, e.next, e.pc);
-}
-
 void tms320c674x_device::drc_packet_list(drcuml_block &block, drc_compiler &c, insn const *ep, u32 const *pce1, u32 count, u32 next_pc, u32 pc)
 {
 	// instructions in the cycle read their sources before any of them write
@@ -2071,7 +2073,7 @@ void tms320c674x_device::drc_packet_list(drcuml_block &block, drc_compiler &c, i
 	{
 		p.later_reads = later[n];
 		p.pred = -1;
-		if (!drc_insn(block, c, p, ep[n], pce1[n], next_pc))
+		if (!drc_insn(block, c, p, ep[n], next_pc))
 			drc_fallback(block, c, ep[n], pce1[n], next_pc, pc);
 	}
 
@@ -2081,7 +2083,7 @@ void tms320c674x_device::drc_packet_list(drcuml_block &block, drc_compiler &c, i
 		uml::code_label const skip = c.label();
 		if (s.pred >= 0)
 		{
-			UML_CMP(block, uml::mem(&m_core->drc_pred[s.pred]), 0);
+			UML_TEST(block, uml::mem(&m_core->drc_pred[s.pred]), uml::mem(&m_core->drc_pred[s.pred]));
 			UML_JMPc(block, uml::COND_E, skip);
 		}
 		UML_MOV(block, uml::I0, uml::mem(&m_core->drc_tmp[s.addr]));
@@ -2136,7 +2138,7 @@ void tms320c674x_device::drc_fallback(drcuml_block &block, drc_compiler &c, insn
 //  INSTRUCTIONS
 //**************************************************************************
 
-bool tms320c674x_device::drc_insn(drcuml_block &block, drc_compiler &c, drc_packet &p, insn const &i, u32 pce1, u32 next_pc)
+bool tms320c674x_device::drc_insn(drcuml_block &block, drc_compiler &c, drc_packet &p, insn const &i, u32 next_pc)
 {
 	using namespace uml;
 
@@ -2182,7 +2184,7 @@ bool tms320c674x_device::drc_insn(drcuml_block &block, drc_compiler &c, drc_pack
 	{
 		p.pred = c.pred();
 		skip = c.label();
-		UML_CMP(block, drc_reg(i.creg - 1), 0);
+		UML_TEST(block, drc_reg(i.creg - 1), drc_reg(i.creg - 1));
 		UML_SETc(block, i.z ? COND_E : COND_NE, mem(&m_core->drc_pred[p.pred]));
 		UML_JMPc(block, i.z ? COND_NE : COND_E, skip);
 	}
@@ -2518,14 +2520,6 @@ bool tms320c674x_device::drc_insn(drcuml_block &block, drc_compiler &c, drc_pack
 	return true;
 }
 
-void tms320c674x_device::drc_dest_pair(drcuml_block &block, drc_compiler &c, drc_packet &p, u32 r, u32 delay, uml::parameter value)
-{
-	// a 64-bit value in a register pair
-	UML_MOV(block, drc_dest(block, c, p, r & ~1U, delay), value);
-	UML_DSHR(block, uml::I3, value, 32);
-	UML_MOV(block, drc_dest(block, c, p, r | 1U, delay), uml::I3);
-}
-
 void tms320c674x_device::drc_dest_dp(drcuml_block &block, drc_compiler &c, drc_packet &p, u32 r, u32 delay, uml::parameter value)
 {
 	// a double-precision result: the low word is written a cycle before the high word
@@ -2553,7 +2547,7 @@ void tms320c674x_device::drc_late_read(drcuml_block &block, drc_compiler &c, u32
 			k->dst = dst;
 
 			uml::code_label const skip = c.label();
-			UML_CMP(block, uml::mem(&m_core->wb_total), 0);
+			UML_TEST(block, uml::mem(&m_core->wb_total), uml::mem(&m_core->wb_total));
 			UML_JMPc(block, uml::COND_E, skip);
 			UML_CALLC(block, &drc_funcs::peek, k);
 			UML_LABEL(block, skip);
@@ -2568,7 +2562,7 @@ void tms320c674x_device::drc_late_read(drcuml_block &block, drc_compiler &c, u32
 			}
 			else
 			{
-				UML_CMP(block, uml::mem(&m_core->drc_pred[q.pred]), 0);
+				UML_TEST(block, uml::mem(&m_core->drc_pred[q.pred]), uml::mem(&m_core->drc_pred[q.pred]));
 				UML_MOVc(block, uml::COND_NE, uml::mem(dst), uml::mem(&m_core->drc_tmp[q.tmp]));
 			}
 		}
@@ -2629,7 +2623,7 @@ void tms320c674x_device::drc_dp_out(drcuml_block &block, uml::parameter value)
 	UML_DMOVc(block, uml::COND_Z, value, uml::I3);
 }
 
-void tms320c674x_device::drc_address(drcuml_block &block, drc_compiler &c, drc_packet &p, insn const &i, u32 shift)
+void tms320c674x_device::drc_address(drcuml_block &block, drc_compiler &c, insn const &i, u32 shift)
 {
 	using namespace uml;
 
@@ -2713,7 +2707,7 @@ void tms320c674x_device::drc_load(drcuml_block &block, drc_compiler &c, drc_pack
 			((i.op == dasm::OP_LDB) || (i.op == dasm::OP_LDBU)) ? 0 :
 			((i.op == dasm::OP_LDH) || (i.op == dasm::OP_LDHU)) ? 1 :
 			((i.op == dasm::OP_LDDW) || (i.op == dasm::OP_LDNDW)) ? 3 : 2;
-	drc_address(block, c, p, i, shift);
+	drc_address(block, c, i, shift);
 	if (i.mode >= dasm::AM_PREDEC)
 		UML_MOV(block, drc_dest(block, c, p, i.base, 0), I1);
 
@@ -2767,7 +2761,7 @@ void tms320c674x_device::drc_store(drcuml_block &block, drc_compiler &c, drc_pac
 			(i.op == dasm::OP_STB) ? 0 :
 			(i.op == dasm::OP_STH) ? 1 :
 			((i.op == dasm::OP_STDW) || (i.op == dasm::OP_STNDW)) ? 3 : 2;
-	drc_address(block, c, p, i, shift);
+	drc_address(block, c, i, shift);
 
 	// address and data are read now, memory is written at the end of the packet
 	drc_pending_store s;
@@ -2807,18 +2801,18 @@ void tms320c674x_device::drc_branch(drcuml_block &block, drc_compiler &c, drc_pa
 		pred = c.pred();
 		if (counted)
 		{
-			UML_CMP(block, drc_reg(i.dst), 0);
-			UML_SETc(block, COND_GE, mem(&m_core->drc_pred[pred]));
+			UML_TEST(block, drc_reg(i.dst), drc_reg(i.dst));
+			UML_SETc(block, COND_NS, mem(&m_core->drc_pred[pred]));
 			if (i.creg)
 			{
-				UML_CMP(block, drc_reg(i.creg - 1), 0);
+				UML_TEST(block, drc_reg(i.creg - 1), drc_reg(i.creg - 1));
 				UML_SETc(block, i.z ? COND_E : COND_NE, I0);
 				UML_AND(block, mem(&m_core->drc_pred[pred]), mem(&m_core->drc_pred[pred]), I0);
 			}
 		}
 		else
 		{
-			UML_CMP(block, drc_reg(i.creg - 1), 0);
+			UML_TEST(block, drc_reg(i.creg - 1), drc_reg(i.creg - 1));
 			UML_SETc(block, i.z ? COND_E : COND_NE, mem(&m_core->drc_pred[pred]));
 		}
 	}
@@ -2833,7 +2827,7 @@ void tms320c674x_device::drc_branch(drcuml_block &block, drc_compiler &c, drc_pa
 	uml::code_label const skip = c.label();
 	if (pred >= 0)
 	{
-		UML_CMP(block, mem(&m_core->drc_pred[pred]), 0);
+		UML_TEST(block, mem(&m_core->drc_pred[pred]), mem(&m_core->drc_pred[pred]));
 		UML_JMPc(block, COND_E, skip);
 	}
 	p.pred = pred;
