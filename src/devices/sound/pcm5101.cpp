@@ -26,9 +26,7 @@ DEFINE_DEVICE_TYPE(PCM5101, pcm5101_device, "pcm5101", "Texas Instruments PCM510
 pcm5101_device::pcm5101_device(machine_config const &mconfig, char const *tag, device_t *owner, u32 clock) :
 	device_t(mconfig, PCM5101, tag, owner, clock),
 	device_sound_interface(mconfig, *this),
-	m_stream(nullptr),
-	m_left(0),
-	m_output{}
+	m_stream(nullptr)
 {
 }
 

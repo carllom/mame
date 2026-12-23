@@ -28,8 +28,7 @@ wm8782_device::wm8782_device(machine_config const &mconfig, char const *tag, dev
 	device_t(mconfig, WM8782, tag, owner, clock),
 	device_sound_interface(mconfig, *this),
 	m_stream(nullptr),
-	m_current{},
-	m_frame{}
+	m_current{}
 {
 }
 

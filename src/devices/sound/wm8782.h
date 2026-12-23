@@ -9,7 +9,7 @@
 class wm8782_device : public device_t, public device_sound_interface
 {
 public:
-	wm8782_device(machine_config const &mconfig, char const *tag, device_t *owner, u32 clock = 0);
+	wm8782_device(machine_config const &mconfig, char const *tag, device_t *owner, u32 clock);
 
 	// one word per slot of the serial frame (0 = left, 1 = right), the
 	// 24-bit sample MSB first from bit 31

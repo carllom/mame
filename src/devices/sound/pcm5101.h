@@ -9,7 +9,7 @@
 class pcm5101_device : public device_t, public device_sound_interface
 {
 public:
-	pcm5101_device(machine_config const &mconfig, char const *tag, device_t *owner, u32 clock = 0);
+	pcm5101_device(machine_config const &mconfig, char const *tag, device_t *owner, u32 clock);
 
 	// one word per slot of the serial frame (0 = left, 1 = right), MSB
 	// first from bit 31; the frame is output when the right word arrives
