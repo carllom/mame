@@ -27,22 +27,15 @@ public:
 	auto spi_scs0(u32 n) { return m_spi[n].lookup()->scs0(); }
 	template <u32 Bank> auto gpio_out() { return m_gpio.lookup()->out<Bank>(); }
 	void set_mcasp_ahclk(u32 n, XTAL const &clock) { m_mcasp[n].lookup()->set_clock(clock); }
-	template <unsigned Serializer> auto mcasp_axr_w(u32 n) { return m_mcasp[n].lookup()->axr_w<Serializer>(); }
-	template <unsigned Serializer> auto mcasp_axr_r(u32 n) { return m_mcasp[n].lookup()->axr_r<Serializer>(); }
+	template <u32 Serializer> auto mcasp_axr_w(u32 n) { return m_mcasp[n].lookup()->axr_w<Serializer>(); }
+	template <u32 Serializer> auto mcasp_axr_r(u32 n) { return m_mcasp[n].lookup()->axr_r<Serializer>(); }
 	template <typename... T> void set_i2c_start_callback(u32 n, T &&... args) { m_i2c[n].lookup()->set_start_callback(std::forward<T>(args)...); }
 	template <typename... T> void set_i2c_write_callback(u32 n, T &&... args) { m_i2c[n].lookup()->set_write_callback(std::forward<T>(args)...); }
 	template <typename... T> void set_i2c_read_callback(u32 n, T &&... args) { m_i2c[n].lookup()->set_read_callback(std::forward<T>(args)...); }
 	template <typename... T> void set_i2c_stop_callback(u32 n, T &&... args) { m_i2c[n].lookup()->set_stop_callback(std::forward<T>(args)...); }
 
-	// system events 4-127 into the interrupt controller
-	template <u32 N> void event_w(int state)
-	{
-		if (state)
-			event(N);
-	}
-
 	void gpio_in_w(u32 bank, u16 data) { m_gpio->in_w(bank, data); }
-	u16 gpio_output(u32 bank) const { return m_gpio->output(bank); }
+	// PINMUXn, for a host to tell which peripheral drives a shared pin
 	u32 pinmux(u32 n) const { return m_syscfg[0x120 / 4 + n]; }
 
 protected:
@@ -57,7 +50,14 @@ private:
 	void internal_map(address_map &map) ATTR_COLD;
 	void intc_map(address_map &map) ATTR_COLD;
 
-	// interrupt controller
+	void syscfg_w(offs_t offset, u32 data, u32 mem_mask);
+
+	// interrupt controller; system events 4-127 come from the peripherals
+	template <u32 N> void event_w(int state)
+	{
+		if (state)
+			event(N);
+	}
 	void event(u32 n);
 	void update_combined();
 	void evtset_w(offs_t offset, u32 data);

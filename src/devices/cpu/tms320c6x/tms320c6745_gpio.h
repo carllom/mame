@@ -20,8 +20,6 @@ public:
 	// levels driven onto a bank's pins from outside
 	void in_w(u32 bank, u16 data);
 
-	u16 output(u32 bank) const { return m_out[bank] | m_dir[bank]; }
-
 	void map(address_map &map) ATTR_COLD;
 
 protected:
@@ -32,6 +30,7 @@ protected:
 private:
 	u32 pair_r(offs_t offset);
 	void pair_w(offs_t offset, u32 data, u32 mem_mask);
+	u16 output(u32 bank) const { return m_out[bank] | m_dir[bank]; }
 	u16 pins(u32 bank) const { return (m_in[bank] & m_dir[bank]) | (m_out[bank] & ~m_dir[bank]); }
 	void update(u32 bank, u16 old_out, u16 old_pins);
 

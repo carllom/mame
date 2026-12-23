@@ -23,7 +23,7 @@ protected:
 private:
 	TIMER_CALLBACK_MEMBER(period_expired);
 
-	bool chained() const { return BIT(m_tgcr, 2, 2) != 1; }
+	bool combined() const { return BIT(m_tgcr, 2, 2) != 1; } // the halves count as one 64-bit timer
 	u32 enamode(u32 n) const { return BIT(m_tcr, n ? 22 : 6, 2); }
 	u64 period(u32 n) const;
 	u32 prescale(u32 n) const;

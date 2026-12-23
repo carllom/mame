@@ -21,7 +21,7 @@
 #include "tms320c6745_gpio.h"
 
 
-DEFINE_DEVICE_TYPE(TMS320C6745_GPIO, tms320c6745_gpio_device, "tms320c6745_gpio", "TMS320C6745 GPIO")
+DEFINE_DEVICE_TYPE(TMS320C6745_GPIO, tms320c6745_gpio_device, "tms320c6745_gpio", "TMS320C6745 GPIO controller")
 
 
 tms320c6745_gpio_device::tms320c6745_gpio_device(machine_config const &mconfig, char const *tag, device_t *owner, u32 clock) :

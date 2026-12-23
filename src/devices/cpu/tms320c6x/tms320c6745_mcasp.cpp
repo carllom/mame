@@ -20,9 +20,9 @@
     Releasing the transmit serializers from reset (XSRCLR) empties their
     buffers and raises AXEVT at once, and releasing the state machine
     (XSMRST) moves XBUF to the shift registers and raises it again, so two
-    words are taken before the frame sync starts. The MS-100BT primes its
-    DMA with a frame for this; without the shift register stage its left
-    and right channels come out a slot apart.
+    words are taken before the frame sync starts. Software that primes its
+    DMA with one frame relies on this: without the shift register stage,
+    its left and right channels come out a slot apart.
 
     TODO:
     - separate receive timing (ASYNC), external clocks and frame syncs
@@ -38,7 +38,7 @@
 #include <bit>
 
 
-DEFINE_DEVICE_TYPE(TMS320C6745_MCASP, tms320c6745_mcasp_device, "tms320c6745_mcasp", "TMS320C6745 McASP")
+DEFINE_DEVICE_TYPE(TMS320C6745_MCASP, tms320c6745_mcasp_device, "tms320c6745_mcasp", "TMS320C6745 multichannel audio serial port")
 
 
 namespace {
@@ -84,7 +84,7 @@ enum : u32
 // SRCTLn serializer modes
 enum : u32 { SRMOD_INACTIVE = 0, SRMOD_TX = 1, SRMOD_RX = 2 };
 
-u32 reverse_bits(u32 data)
+constexpr u32 reverse_bits(u32 data)
 {
 	data = ((data >> 1) & 0x5555'5555) | ((data & 0x5555'5555) << 1);
 	data = ((data >> 2) & 0x3333'3333) | ((data & 0x3333'3333) << 2);
@@ -93,7 +93,7 @@ u32 reverse_bits(u32 data)
 }
 
 // pad value for the bits the mask clears: zeros, ones, or copies of one bit
-u32 pad_bits(u32 fmt, u32 data)
+constexpr u32 pad_bits(u32 fmt, u32 data)
 {
 	switch (BIT(fmt, 13, 2))
 	{
@@ -267,7 +267,7 @@ u32 tms320c6745_mcasp_device::data_r()
 	// the lowest numbered receive serializer that has data
 	if (!m_rbuf_full)
 		return 0;
-	unsigned const n = std::countr_zero(m_rbuf_full);
+	u32 const n = std::countr_zero(m_rbuf_full);
 	if (!machine().side_effects_disabled())
 		rbuf_serviced(n);
 	return m_rbuf[n];
@@ -278,7 +278,7 @@ void tms320c6745_mcasp_device::data_w(u32 data)
 	// the lowest numbered transmit serializer that wants data
 	if (!m_xbuf_empty)
 		return;
-	unsigned const n = std::countr_zero(m_xbuf_empty);
+	u32 const n = std::countr_zero(m_xbuf_empty);
 	m_xbuf[n] = data;
 	xbuf_serviced(n);
 }
@@ -300,19 +300,12 @@ void tms320c6745_mcasp_device::rbuf_serviced(u32 n)
 u32 tms320c6745_mcasp_device::serializers(u32 mode) const
 {
 	u32 result = 0;
-	for (unsigned n = 0; n < SERIALIZERS; n++)
+	for (u32 n = 0; n < SERIALIZERS; n++)
 	{
 		if (BIT(m_reg[SRCTL0 + n], 0, 2) == mode)
 			result |= 1U << n;
 	}
 	return result;
-}
-
-u32 tms320c6745_mcasp_device::slot_bits(u32 fmt) const
-{
-	// XSSZ/RSSZ: 8 to 32 bits in steps of 4
-	u32 const ssz = BIT(fmt, 4, 4);
-	return (ssz >= 3) ? (ssz + 1) * 2 : 32;
 }
 
 u32 tms320c6745_mcasp_device::tx_format(u32 data) const
@@ -348,7 +341,7 @@ void tms320c6745_mcasp_device::transmit_slot(u32 slot)
 	u32 const active = serializers(SRMOD_TX);
 	if (m_xbuf_empty & active)
 		m_reg[XSTAT] |= STAT_UNDRN_OVRN | STAT_ERR;
-	for (unsigned n = 0; n < SERIALIZERS; n++)
+	for (u32 n = 0; n < SERIALIZERS; n++)
 	{
 		if (BIT(active, n))
 		{
@@ -381,7 +374,7 @@ void tms320c6745_mcasp_device::receive_slot(u32 slot)
 	u32 const active = serializers(SRMOD_RX);
 	if (m_rbuf_full & active)
 		m_reg[RSTAT] |= STAT_UNDRN_OVRN | STAT_ERR;
-	for (unsigned n = 0; n < SERIALIZERS; n++)
+	for (u32 n = 0; n < SERIALIZERS; n++)
 	{
 		if (BIT(active, n))
 			m_rbuf[n] = rx_format(m_axr_r_cb[n](slot));

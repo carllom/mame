@@ -8,7 +8,7 @@
 class tms320c6745_mcasp_device : public device_t
 {
 public:
-	static constexpr unsigned SERIALIZERS = 16;
+	static constexpr u32 SERIALIZERS = 16;
 
 	// the device clock is the external AHCLKX/AHCLKR input
 	tms320c6745_mcasp_device(machine_config const &mconfig, char const *tag, device_t *owner, u32 clock = 0);
@@ -19,8 +19,8 @@ public:
 
 	// serial data, one word per TDM slot: offset is the slot number and
 	// the first bit on the wire is bit 31
-	template <unsigned N> auto axr_w() { return m_axr_w_cb[N].bind(); }
-	template <unsigned N> auto axr_r() { return m_axr_r_cb[N].bind(); }
+	template <u32 N> auto axr_w() { return m_axr_w_cb[N].bind(); }
+	template <u32 N> auto axr_r() { return m_axr_r_cb[N].bind(); }
 
 	void map(address_map &map) ATTR_COLD;
 	void data_map(address_map &map) ATTR_COLD;
@@ -46,7 +46,12 @@ private:
 	void data_w(u32 data);
 
 	u32 serializers(u32 mode) const;
-	u32 slot_bits(u32 fmt) const;
+	static constexpr u32 slot_bits(u32 fmt)
+	{
+		// XSSZ/RSSZ: 8 to 32 bits in steps of 4
+		u32 const ssz = BIT(fmt, 4, 4);
+		return (ssz >= 3) ? (ssz + 1) * 2 : 32;
+	}
 	u32 tx_format(u32 data) const;
 	u32 rx_format(u32 data) const;
 	void transmit_slot(u32 slot);

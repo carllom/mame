@@ -67,6 +67,9 @@ enum
 };
 
 constexpr u32 MAX_BLOCK_PACKETS = 64;
+constexpr u32 BLOCK_SIZE = 16384;           // UML instructions in a block
+constexpr u32 BLOCK_PACKET_ESTIMATE = 32;   // more than an execute packet takes, besides its instructions
+constexpr u32 BLOCK_INSN_ESTIMATE = 64;     // more than an instruction takes
 constexpr u32 TSR_SPLX = 1U << 14;
 
 constexpr u64 reg_bit(u32 r) { return u64(1) << r; }
@@ -829,7 +832,7 @@ void tms320c674x_device::drc_compile_block(u32 pc)
 		try
 		{
 			drc_compiler c;
-			drcuml_block &block(m_drcuml->begin_block(16384));
+			drcuml_block &block(m_drcuml->begin_block(BLOCK_SIZE));
 			uml::code_label const check = c.label();
 			uml::code_label const body = c.label();
 			uml::code_label const recompile = c.label();
@@ -870,13 +873,18 @@ void tms320c674x_device::drc_compile_block(u32 pc)
 					UML_EXIT(block, EXECUTE_INTERPRET);
 					break;
 				}
-				if ((count >= MAX_BLOCK_PACKETS) && c.branches.empty())
+				// a quarter of the block is left for branches still in flight
+				u32 const exits = (16 * c.stubs.size()) + (3 * c.pages.size()) + 64;
+				u32 const next = BLOCK_PACKET_ESTIMATE + (BLOCK_INSN_ESTIMATE * e.count);
+				bool const full = (c.estimate + next + exits) > (BLOCK_SIZE - (BLOCK_SIZE / 4));
+				if (((count >= MAX_BLOCK_PACKETS) || full) && c.branches.empty())
 				{
 					drc_block_end(block, c, c.cycle, fetch);
 					break;
 				}
 
 				drc_packet_list(block, c, e.ep, e.pce1, e.count, e.next, e.pc);
+				c.estimate += BLOCK_PACKET_ESTIMATE + (BLOCK_INSN_ESTIMATE * e.count);
 
 				// TSR.SPLX clears at the end of a cycle with no branch in flight
 				if (!c.splx_clear && !c.branch_taken())
@@ -1799,7 +1807,7 @@ bool tms320c674x_device::drc_lb_node(drcuml_block &block, drc_compiler &c, drc_l
 	for (drc_pending &p : pending)
 		p.cycle--;
 	auto const value = [&values] (drc_lb_decision const &k) { return std::find_if(values.begin(), values.end(), [&k] (auto const &v) { return v.first == k; })->second; };
-	auto const emit = [&] (auto &self, u32 first, u32 last, u32 depth) -> bool
+	auto const emit = [this, &block, &c, &g, &leaves, &value, &pending, cond_now] (auto &self, u32 first, u32 last, u32 depth) -> bool
 	{
 		leaf const &l = leaves[first];
 		if (depth == l.answers.size())
@@ -2242,8 +2250,7 @@ bool tms320c674x_device::drc_insn(drcuml_block &block, drc_compiler &c, drc_pack
 					(i.op == dasm::OP_CMPGT) ? COND_G :
 					(i.op == dasm::OP_CMPGTU) ? COND_A :
 					(i.op == dasm::OP_CMPLT) ? COND_L : COND_B;
-			UML_MOV(block, I0, drc_src_a(i));
-			UML_CMP(block, I0, drc_src_b(i));
+			UML_CMP(block, drc_src_a(i), drc_src_b(i));
 			UML_SETc(block, cond, drc_dest(block, c, p, d, 0));
 		}
 		break;

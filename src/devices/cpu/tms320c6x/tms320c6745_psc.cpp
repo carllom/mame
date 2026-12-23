@@ -21,7 +21,7 @@
 #include <algorithm>
 
 
-DEFINE_DEVICE_TYPE(TMS320C6745_PSC, tms320c6745_psc_device, "tms320c6745_psc", "TMS320C6745 Power and Sleep Controller")
+DEFINE_DEVICE_TYPE(TMS320C6745_PSC, tms320c6745_psc_device, "tms320c6745_psc", "TMS320C6745 power and sleep controller")
 
 
 tms320c6745_psc_device::tms320c6745_psc_device(machine_config const &mconfig, char const *tag, device_t *owner, u32 clock) :
@@ -68,8 +68,8 @@ u32 tms320c6745_psc_device::mdstat_r(offs_t offset)
 	u32 value = state | (1U << 11) | (1U << 9) | (1U << 8);
 	if (state >= 2)
 		value |= 1U << 10; // MRST de-asserted in Disable and Enable
-	if (state == 3)
-		value |= 1U << 12; // MCKOUT
+	if (state & 1)
+		value |= 1U << 12; // MCKOUT: the clock runs in SyncReset and Enable
 	return value;
 }
 

@@ -30,10 +30,11 @@ private:
 	void gcr1_w(u32 data);
 	void update_gpio();
 	void transfer(u16 data);
+	void release_scs0();
 	void update_irq();
 
 	u32 buf_r();
-	void dat0_w(offs_t offset, u32 data, u32 mem_mask);
+	void dat0_w(u16 data);
 	void dat1_w(offs_t offset, u32 data, u32 mem_mask);
 
 	transfer_delegate m_transfer_cb;

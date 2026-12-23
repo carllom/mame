@@ -28,7 +28,7 @@
 #include "logmacro.h"
 
 
-DEFINE_DEVICE_TYPE(TMS320C6745_EDMA, tms320c6745_edma_device, "tms320c6745_edma", "TMS320C6745 EDMA3")
+DEFINE_DEVICE_TYPE(TMS320C6745_EDMA, tms320c6745_edma_device, "tms320c6745_edma", "TMS320C6745 EDMA3 controller")
 
 
 namespace {
@@ -67,6 +67,8 @@ tms320c6745_edma_device::tms320c6745_edma_device(machine_config const &mconfig, 
 
 void tms320c6745_edma_device::device_start()
 {
+	m_space->specific(m_memory);
+
 	save_item(NAME(m_er));
 	save_item(NAME(m_esr));
 	save_item(NAME(m_eer));
@@ -129,9 +131,9 @@ void tms320c6745_edma_device::map(address_map &map)
 	map(0x0320, 0x0323).lw32(
 			NAME([this] (u32 data)
 			{
-				// EEVAL
-				if (BIT(data, 0))
-					m_error_irq_cb(m_emr || m_qemr || m_ccerr);
+				// EEVAL: pulse the error interrupt again while errors are outstanding
+				if (BIT(data, 0) && (m_emr || m_qemr || m_ccerr))
+					error_interrupt();
 			}));
 	map(0x0340, 0x035f).rw(FUNC(tms320c6745_edma_device::drae_r), FUNC(tms320c6745_edma_device::drae_w));
 	map(0x0380, 0x038f).lrw32(
@@ -190,7 +192,6 @@ u32 tms320c6745_edma_device::channel_r(offs_t offset, u32 mask)
 	case IPR: return m_ipr & mask;
 	case QER: return m_qer & mask;
 	case QEER: return m_qeer & mask;
-	case QSER: return 0;
 	default: return 0;
 	}
 }
@@ -208,10 +209,12 @@ void tms320c6745_edma_device::channel_w(offs_t offset, u32 data, u32 mask)
 	case IECR: m_ier &= ~data; update_interrupts(false); break;
 	case IESR: m_ier |= data; update_interrupts(false); break;
 	case ICR: m_ipr &= ~data; update_interrupts(false); break;
-	case IEVAL: if (data & 1) update_interrupts(true); break;
+	case IEVAL:
+		if (BIT(data, 0))
+			update_interrupts(true);
+		break;
 	case QEECR: m_qeer &= ~data; break;
 	case QEESR: m_qeer |= data; break;
-	case QSECR: break;
 	default: break;
 	}
 }
@@ -244,7 +247,7 @@ void tms320c6745_edma_device::event(u32 channel)
 	if (BIT(m_er, channel))
 	{
 		m_emr |= 1U << channel; // missed event
-		m_error_irq_cb(1);
+		error_interrupt();
 		return;
 	}
 	m_er |= 1U << channel;
@@ -317,12 +320,12 @@ void tms320c6745_edma_device::trigger(u32 set, bool qdma, u32 channel)
 		if (!(acnt & 3) && !((s | d) & 3))
 		{
 			for (u32 n = 0; n < acnt; n += 4)
-				m_space->write_dword(dam ? (d + (n % fwid)) : (d + n), m_space->read_dword(sam ? (s + (n % fwid)) : (s + n)));
+				m_memory.write_dword(dam ? (d + (n % fwid)) : (d + n), m_memory.read_dword(sam ? (s + (n % fwid)) : (s + n)));
 		}
 		else
 		{
 			for (u32 n = 0; n < acnt; n++)
-				m_space->write_byte(dam ? (d + (n % fwid)) : (d + n), m_space->read_byte(sam ? (s + (n % fwid)) : (s + n)));
+				m_memory.write_byte(dam ? (d + (n % fwid)) : (d + n), m_memory.read_byte(sam ? (s + (n % fwid)) : (s + n)));
 		}
 	};
 
@@ -337,7 +340,7 @@ void tms320c6745_edma_device::trigger(u32 set, bool qdma, u32 channel)
 				m_qemr |= 1U << channel;
 			else
 				m_emr |= 1U << channel;
-			m_error_irq_cb(1);
+			error_interrupt();
 		}
 	}
 	else if (!ab_sync)
@@ -420,6 +423,12 @@ void tms320c6745_edma_device::completion(u32 tcc, bool interrupt, bool chain)
 	}
 	if (chain)
 		m_cer |= 1U << tcc; // chained event
+}
+
+void tms320c6745_edma_device::error_interrupt()
+{
+	m_error_irq_cb(1);
+	m_error_irq_cb(0);
 }
 
 void tms320c6745_edma_device::update_interrupts(bool force)

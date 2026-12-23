@@ -22,41 +22,28 @@
     The internal memories have local addresses (0x00xx_xxxx) that alias
     the global addresses (0x11xx_xxxx).
 
-    Peripherals:
+    Emulated peripherals:
 
     0x0180_0000  DSP interrupt controller (event combiner, 128 events
-                 onto INT4-INT15); exception combiner not emulated
-    0x0181_0000  powerdown controller
-    0x0182_0000  EMC, 0x0184_0000 memory system (cache control)
-    0x01c0_0000  EDMA3 channel controller (transfers complete at once),
-                 0x01c0_8000/0x01c0_8400 TC0/TC1
-    0x01c1_0000  PSC0 (minimal)
-    0x01c1_1000  PLL0 controller
+                 onto INT4-INT15)
+    0x01c0_0000  EDMA3 channel controller (transfers complete at once)
+    0x01c1_0000  PSC0, 0x01e2_7000 PSC1 (module states only)
     0x01c1_3000  undocumented security block (device type register only)
-    0x01c1_4000  SYSCFG (pin multiplexing, CFGCHIPn, HOST1CFG); storage only
+    0x01c1_4000  SYSCFG (storage only)
     0x01c2_0000  Timer64P0, 0x01c2_1000 Timer64P1 (general-purpose modes)
-    0x01c2_2000  I2C0 (master mode)
-    0x01c2_3000  RTC
-    0x01c4_1000  SPI0 (master mode)
-    0x01c4_2000  UART0
-    0x01d0_0000  McASP0 control (frame timing, no audio), 0x01d0_1000 AFIFO,
-                 0x01d0_2000 data port
-    0x01d0_4000  McASP1 control (frame timing, no audio), 0x01d0_5000 AFIFO,
-                 0x01d0_6000 data port
-    0x01d0_c000  UART1, 0x01d0_d000 UART2
-    0x01e1_2000  SPI1 (master mode)
-    0x01e1_4000  MPU1, 0x01e1_5000 MPU2
+    0x01c2_2000  I2C0, 0x01e2_8000 I2C1 (master mode)
+    0x01c4_1000  SPI0, 0x01e1_2000 SPI1 (master mode)
+    0x01d0_0000  McASP0, 0x01d0_4000 McASP1 (control and data port)
     0x01e2_6000  GPIO (banks 0-7)
-    0x01e2_7000  PSC1 (minimal)
-    0x01e2_8000  I2C1 (master mode)
-    0x01f0_0000  eHRPWM0-2, eCAP0-2, eQEP0-1
-    0x6000_0000  EMIFA async CS2-CS5, 0x6800_0000 EMIFA control
-    0xb000_0000  EMIFB control; SDRAM at 0xc000_0000 is on the host map
 
     TODO:
-    - everything in the list above
-    - PLL: the device clock is OSCIN, and the core runs at a fixed
-      OSCIN x 25 / 2 (300 MHz, the PLL setting the boot image programs)
+    - PLL0 controller: the core runs at a fixed OSCIN x 25 / 2 (300 MHz,
+      the setting the boot image programs)
+    - exception combiner, powerdown controller, EMC and cache control
+    - EDMA3 transfer controllers, McASP AFIFOs
+    - RTC, UART0-2, MPU1-2, eHRPWM0-2, eCAP0-2, eQEP0-1
+    - EMIFA and EMIFB controllers (the host maps the external memory)
+    - SYSCFG pin multiplexing and write protection (KICK0R/KICK1R)
 
 ***************************************************************************/
 
@@ -207,6 +194,20 @@ void tms320c6745_device::update_combined()
 	}
 }
 
+void tms320c6745_device::syscfg_w(offs_t offset, u32 data, u32 mem_mask)
+{
+	switch (offset)
+	{
+	case 0x000 / 4: // REVID
+	case 0x018 / 4: // DEVIDR0
+	case 0x020 / 4: // BOOTCFG
+		break;
+	default:
+		COMBINE_DATA(&m_syscfg[offset]);
+		break;
+	}
+}
+
 void tms320c6745_device::evtset_w(offs_t offset, u32 data)
 {
 	for (u32 b = 0; b < 32; b++)
@@ -263,9 +264,7 @@ void tms320c6745_device::internal_map(address_map &map)
 	map(0x01c1'0000, 0x01c1'0fff).m(m_psc[0], FUNC(tms320c6745_psc_device::map));
 	// undocumented security block: the ROM boot loader takes unsigned AIS images only when bits 2:0 read 3
 	map(0x01c1'3010, 0x01c1'3013).lr32(NAME([] () -> u32 { return 3; }));
-	map(0x01c1'4000, 0x01c1'4fff).lrw32(
-			NAME([this] (offs_t offset) -> u32 { return m_syscfg[offset]; }),
-			NAME([this] (offs_t offset, u32 data, u32 mem_mask) { COMBINE_DATA(&m_syscfg[offset]); })); // SYSCFG, storage only
+	map(0x01c1'4000, 0x01c1'4fff).lr32(NAME([this] (offs_t offset) -> u32 { return m_syscfg[offset]; })).w(FUNC(tms320c6745_device::syscfg_w)); // SYSCFG, storage only
 	map(0x01c2'0000, 0x01c2'0fff).m(m_timer[0], FUNC(tms320c6745_timer_device::map));
 	map(0x01c2'1000, 0x01c2'1fff).m(m_timer[1], FUNC(tms320c6745_timer_device::map));
 	map(0x01c2'2000, 0x01c2'2fff).m(m_i2c[0], FUNC(tms320c6745_i2c_device::map));

@@ -12,7 +12,7 @@ public:
 
 	template <typename T> void set_space(T &&tag, int spacenum) { m_space.set_tag(std::forward<T>(tag), spacenum); }
 
-	// shadow region completion interrupts (EDMA3_CC0_INTn), and the error interrupt
+	// shadow region completion interrupts (EDMA3_CC0_INTn) and the error interrupt, all pulsed
 	template <u32 N> auto region_irq() { return m_region_irq_cb[N].bind(); }
 	auto error_irq() { return m_error_irq_cb.bind(); }
 
@@ -39,6 +39,7 @@ private:
 	void trigger(u32 set, bool qdma, u32 channel);
 	void completion(u32 tcc, bool interrupt, bool chain);
 	void update_interrupts(bool force);
+	void error_interrupt();
 	void process_events();
 
 	u32 channel_r(offs_t offset, u32 mask);
@@ -51,6 +52,7 @@ private:
 	void param_w(offs_t offset, u32 data, u32 mem_mask);
 
 	required_address_space m_space;
+	memory_access<32, 2, 0, ENDIANNESS_LITTLE>::specific m_memory;
 	devcb_write_line::array<4> m_region_irq_cb;
 	devcb_write_line m_error_irq_cb;
 

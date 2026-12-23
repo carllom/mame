@@ -22,7 +22,7 @@
 #include <algorithm>
 
 
-DEFINE_DEVICE_TYPE(TMS320C6745_SPI, tms320c6745_spi_device, "tms320c6745_spi", "TMS320C6745 SPI")
+DEFINE_DEVICE_TYPE(TMS320C6745_SPI, tms320c6745_spi_device, "tms320c6745_spi", "TMS320C6745 SPI controller")
 
 
 tms320c6745_spi_device::tms320c6745_spi_device(machine_config const &mconfig, char const *tag, device_t *owner, u32 clock) :
@@ -88,7 +88,14 @@ void tms320c6745_spi_device::device_reset()
 
 void tms320c6745_spi_device::map(address_map &map)
 {
-	map(0x00, 0x03).lrw32(NAME([this] () -> u32 { return m_gcr0; }), NAME([this] (u32 data) { m_gcr0 = data & 1; if (!m_gcr0) device_reset(); }));
+	map(0x00, 0x03).lrw32(
+			NAME([this] () -> u32 { return m_gcr0; }),
+			NAME([this] (u32 data)
+			{
+				m_gcr0 = data & 1;
+				if (!m_gcr0)
+					device_reset();
+			}));
 	map(0x04, 0x07).lrw32(NAME([this] () -> u32 { return m_gcr1; }), NAME([this] (u32 data) { gcr1_w(data); }));
 	map(0x08, 0x0b).lrw32(NAME([this] () -> u32 { return m_int0; }), NAME([this] (u32 data) { m_int0 = data; update_irq(); }));
 	map(0x0c, 0x0f).lrw32(NAME([this] () -> u32 { return m_lvl; }), NAME([this] (u32 data) { m_lvl = data; }));
@@ -104,12 +111,18 @@ void tms320c6745_spi_device::map(address_map &map)
 	map(0x28, 0x2b).lrw32(
 			NAME([this] () -> u32 { return m_pc[3]; }),
 			NAME([this] (u32 data) { m_pc[3] &= ~data; update_gpio(); })); // SPIPC5: clear DOUT bits
-	map(0x38, 0x3b).w(FUNC(tms320c6745_spi_device::dat0_w));
+	map(0x38, 0x3b).w(FUNC(tms320c6745_spi_device::dat0_w)).umask32(0x0000'ffff);
 	map(0x3c, 0x3f).lr32(NAME([this] () -> u32 { return m_dat1; })).w(FUNC(tms320c6745_spi_device::dat1_w));
 	map(0x40, 0x43).r(FUNC(tms320c6745_spi_device::buf_r));
 	map(0x44, 0x47).lr32(NAME([this] () -> u32 { return m_buf & 0xffff; })); // SPIEMU
 	map(0x48, 0x4b).lrw32(NAME([this] () -> u32 { return m_delay; }), NAME([this] (u32 data) { m_delay = data; }));
-	map(0x4c, 0x4f).lrw32(NAME([this] () -> u32 { return m_def; }), NAME([this] (u32 data) { m_def = data; if (!BIT(m_dat1, 28)) set_scs0(BIT(m_def, 0)); }));
+	map(0x4c, 0x4f).lrw32(
+			NAME([this] () -> u32 { return m_def; }),
+			NAME([this] (u32 data)
+			{
+				m_def = data;
+				release_scs0();
+			}));
 	map(0x50, 0x5f).lrw32(
 			NAME([this] (offs_t offset) -> u32 { return m_fmt[offset]; }),
 			NAME([this] (offs_t offset, u32 data) { m_fmt[offset] = data; }));
@@ -179,8 +192,7 @@ void tms320c6745_spi_device::transfer(u16 data)
 	if (lsb_first)
 		in = bitswap<16>(in << (16 - bits), 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15);
 
-	if (BIT(m_pc[0], 0) && !BIT(m_dat1, 28))
-		set_scs0(BIT(m_def, 0));
+	release_scs0();
 
 	if (!BIT(m_buf, 31))
 		m_buf |= 1U << 30; // RXOVR
@@ -201,13 +213,10 @@ u32 tms320c6745_spi_device::buf_r()
 	return value;
 }
 
-void tms320c6745_spi_device::dat0_w(offs_t offset, u32 data, u32 mem_mask)
+void tms320c6745_spi_device::dat0_w(u16 data)
 {
-	if (ACCESSING_BITS_0_15)
-	{
-		m_dat1 = (m_dat1 & 0xffff'0000) | (data & 0xffff);
-		transfer(data);
-	}
+	m_dat1 = (m_dat1 & 0xffff'0000) | data;
+	transfer(data);
 }
 
 void tms320c6745_spi_device::dat1_w(offs_t offset, u32 data, u32 mem_mask)
@@ -217,6 +226,13 @@ void tms320c6745_spi_device::dat1_w(offs_t offset, u32 data, u32 mem_mask)
 	// writing only the control field selects the format without a transfer
 	if (ACCESSING_BITS_0_15)
 		transfer(m_dat1 & 0xffff);
-	else if (BIT(m_pc[0], 0) && !BIT(m_dat1, 28))
+	else
+		release_scs0();
+}
+
+void tms320c6745_spi_device::release_scs0()
+{
+	// without CSHOLD, a functional SCS0 returns to its SPIDEF level
+	if (BIT(m_pc[0], 0) && !BIT(m_dat1, 28))
 		set_scs0(BIT(m_def, 0));
 }

@@ -21,7 +21,7 @@
 #include <bit>
 
 
-DEFINE_DEVICE_TYPE(TMS320C6745_I2C, tms320c6745_i2c_device, "tms320c6745_i2c", "TMS320C6745 I2C")
+DEFINE_DEVICE_TYPE(TMS320C6745_I2C, tms320c6745_i2c_device, "tms320c6745_i2c", "TMS320C6745 I2C controller")
 
 
 namespace {

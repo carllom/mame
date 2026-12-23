@@ -73,7 +73,7 @@ void tms320c6745_timer_device::device_reset()
 	m_tcr = 0;
 	m_tgcr = 0;
 	m_emumgt = 0;
-	m_intctlstat = 0x0001'0001;
+	m_intctlstat = 0;
 }
 
 void tms320c6745_timer_device::map(address_map &map)
@@ -99,7 +99,7 @@ void tms320c6745_timer_device::map(address_map &map)
 
 u64 tms320c6745_timer_device::period(u32 n) const
 {
-	if (chained())
+	if (combined())
 		return (u64(m_prd[1]) << 32) | m_prd[0];
 	return m_prd[n];
 }
@@ -107,26 +107,26 @@ u64 tms320c6745_timer_device::period(u32 n) const
 u32 tms320c6745_timer_device::prescale(u32 n) const
 {
 	// only the upper half has a prescaler in dual 32-bit unchained mode
-	return (!chained() && n) ? (BIT(m_tgcr, 8, 4) + 1) : 1;
+	return (!combined() && n) ? (BIT(m_tgcr, 8, 4) + 1) : 1;
 }
 
 u64 tms320c6745_timer_device::count(u32 n) const
 {
 	if (!m_running[n])
-		return chained() ? ((u64(m_tim[1]) << 32) | m_tim[0]) : m_tim[n];
+		return combined() ? ((u64(m_tim[1]) << 32) | m_tim[0]) : m_tim[n];
 	u64 const ticks = (machine().time() - m_start[n]).as_ticks(clock()) / prescale(n);
 	return m_base[n] + ticks;
 }
 
 void tms320c6745_timer_device::update(u32 n)
 {
-	bool const in_reset = chained() ? ((m_tgcr & 3) != 3) : !BIT(m_tgcr, n);
+	bool const in_reset = combined() ? ((m_tgcr & 3) != 3) : !BIT(m_tgcr, n);
 	bool const run = !in_reset && enamode(n);
 
 	if (m_running[n])
 	{
 		u64 const c = count(n);
-		if (chained())
+		if (combined())
 		{
 			m_tim[0] = u32(c);
 			m_tim[1] = u32(c >> 32);
@@ -139,7 +139,7 @@ void tms320c6745_timer_device::update(u32 n)
 	if (in_reset)
 	{
 		m_tim[n] = 0;
-		if (chained())
+		if (combined())
 			m_tim[0] = m_tim[1] = 0;
 	}
 
@@ -149,7 +149,7 @@ void tms320c6745_timer_device::update(u32 n)
 		return;
 
 	m_start[n] = machine().time();
-	m_base[n] = chained() ? ((u64(m_tim[1]) << 32) | m_tim[0]) : m_tim[n];
+	m_base[n] = combined() ? ((u64(m_tim[1]) << 32) | m_tim[0]) : m_tim[n];
 	u64 const prd = period(n);
 	u64 const remaining = (m_base[n] <= prd) ? (prd - m_base[n]) : 0; // ticks to the period match, less one
 	if (remaining == ~u64(0))
@@ -161,22 +161,19 @@ TIMER_CALLBACK_MEMBER(tms320c6745_timer_device::period_expired)
 {
 	u32 const n = param;
 
-	// the counter resets to 0 and the period interrupt fires
+	// the counter resets to 0 and the period interrupt fires, unless the
+	// extended features are on (PLUSEN) and it isn't enabled (PRDINTENn)
 	m_intctlstat |= n ? 0x0002'0000 : 0x0000'0002;
-	if (n)
+	if (!BIT(m_tgcr, 4) || BIT(m_intctlstat, n ? 16 : 0))
 	{
-		m_tint34_cb(1);
-		m_tint34_cb(0);
-	}
-	else
-	{
-		m_tint12_cb(1);
-		m_tint12_cb(0);
+		devcb_write_line &tint = n ? m_tint34_cb : m_tint12_cb;
+		tint(1);
+		tint(0);
 	}
 
 	m_running[n] = false;
 	m_tim[n] = 0;
-	if (chained())
+	if (combined())
 		m_tim[0] = m_tim[1] = 0;
 
 	switch (enamode(n))
@@ -186,7 +183,7 @@ TIMER_CALLBACK_MEMBER(tms320c6745_timer_device::period_expired)
 		break;
 	case 3: // continuous with reload
 		m_prd[n] = m_rel[n];
-		if (chained())
+		if (combined())
 			m_prd[1] = m_rel[1];
 		break;
 	default:
@@ -197,18 +194,18 @@ TIMER_CALLBACK_MEMBER(tms320c6745_timer_device::period_expired)
 
 u32 tms320c6745_timer_device::tim_r(offs_t offset)
 {
-	if (chained())
+	if (combined())
 		return u32(count(0) >> (offset * 32));
 	return u32(count(offset));
 }
 
 void tms320c6745_timer_device::tim_w(offs_t offset, u32 data, u32 mem_mask)
 {
-	u32 const n = chained() ? 0 : offset;
+	u32 const n = combined() ? 0 : offset;
 	if (m_running[n])
 	{
 		u64 const c = count(n);
-		if (chained())
+		if (combined())
 		{
 			m_tim[0] = u32(c);
 			m_tim[1] = u32(c >> 32);
@@ -226,14 +223,14 @@ void tms320c6745_timer_device::tim_w(offs_t offset, u32 data, u32 mem_mask)
 void tms320c6745_timer_device::prd_w(offs_t offset, u32 data, u32 mem_mask)
 {
 	COMBINE_DATA(&m_prd[offset]);
-	update(chained() ? 0 : offset);
+	update(combined() ? 0 : offset);
 }
 
 void tms320c6745_timer_device::tcr_w(offs_t offset, u32 data, u32 mem_mask)
 {
 	COMBINE_DATA(&m_tcr);
 	update(0);
-	if (!chained())
+	if (!combined())
 		update(1);
 }
 
@@ -243,7 +240,7 @@ void tms320c6745_timer_device::tgcr_w(offs_t offset, u32 data, u32 mem_mask)
 	if (BIT(m_tgcr, 2, 2) == 3)
 		logerror("dual 32-bit chained mode not supported\n");
 	update(0);
-	if (!chained())
+	if (!combined())
 		update(1);
 	else
 		m_timer[1]->adjust(attotime::never);
