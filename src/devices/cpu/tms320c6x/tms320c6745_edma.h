@@ -69,6 +69,7 @@ private:
 	u32 m_qer;
 	u32 m_qeer;
 	u32 m_qemr;
+	u32 m_qser;
 	u32 m_ccerr;
 	u32 m_drae[4];
 	u32 m_qrae[4];

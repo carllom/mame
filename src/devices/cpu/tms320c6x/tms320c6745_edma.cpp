@@ -75,6 +75,7 @@ void tms320c6745_edma_device::device_start()
 	save_item(NAME(m_qer));
 	save_item(NAME(m_qeer));
 	save_item(NAME(m_qemr));
+	save_item(NAME(m_qser));
 	save_item(NAME(m_ccerr));
 	save_item(NAME(m_drae));
 	save_item(NAME(m_qrae));
@@ -89,7 +90,7 @@ void tms320c6745_edma_device::device_start()
 void tms320c6745_edma_device::device_reset()
 {
 	m_er = m_esr = m_eer = m_cer = m_ser = m_ier = m_ipr = m_emr = 0;
-	m_qer = m_qeer = m_qemr = m_ccerr = 0;
+	m_qer = m_qeer = m_qemr = m_qser = m_ccerr = 0;
 	std::fill(std::begin(m_drae), std::end(m_drae), 0);
 	std::fill(std::begin(m_qrae), std::end(m_qrae), 0);
 	std::fill(std::begin(m_qchmap), std::end(m_qchmap), 0);
@@ -189,6 +190,7 @@ u32 tms320c6745_edma_device::channel_r(offs_t offset, u32 mask)
 	case IPR: return m_ipr & mask;
 	case QER: return m_qer & mask;
 	case QEER: return m_qeer & mask;
+	case QSER: return m_qser & mask;
 	default: return 0;
 	}
 }
@@ -202,13 +204,14 @@ void tms320c6745_edma_device::channel_w(offs_t offset, u32 data, u32 mask)
 	case ESR: m_esr |= data; process_events(); break; // manual trigger
 	case EECR: m_eer &= ~data; break;
 	case EESR: m_eer |= data; process_events(); break;
-	case SECR: m_ser &= ~data; break;
+	case SECR: m_ser &= ~data; process_events(); break; // events held back by a null set run now
 	case IECR: m_ier &= ~data; update_interrupts(0); break;
 	case IESR: m_ier |= data; update_interrupts(0); break;
 	case ICR: m_ipr &= ~data; update_interrupts(0); break;
 	case IEVAL: break; // pulses the global completion interrupt, which isn't emulated
 	case QEECR: m_qeer &= ~data; break;
 	case QEESR: m_qeer |= data; break;
+	case QSECR: m_qser &= ~data; m_qer &= ~data; break;
 	default: break;
 	}
 }
@@ -266,8 +269,8 @@ void tms320c6745_edma_device::process_events()
 	m_busy = true;
 	while (true)
 	{
-		// DMA channels before QDMA channels, lowest number first
-		u32 const dma = (m_er & m_eer) | m_esr | m_cer;
+		// DMA channels before QDMA channels, lowest number first; none after a null set until SER/QSER is cleared
+		u32 const dma = ((m_er & m_eer) | m_esr | m_cer) & ~m_ser;
 		if (dma)
 		{
 			u32 const ch = std::countr_zero(dma);
@@ -282,7 +285,7 @@ void tms320c6745_edma_device::process_events()
 			continue;
 		}
 
-		u32 const qdma = m_qer & m_qeer;
+		u32 const qdma = m_qer & m_qeer & ~m_qser;
 		if (qdma)
 		{
 			u32 const q = std::countr_zero(qdma);
@@ -340,6 +343,8 @@ void tms320c6745_edma_device::trigger(u32 set, bool qdma, u32 channel)
 		LOGMASKED(LOG_XFER, "%s %u: %s set %u\n", qdma ? "QDMA" : "DMA", channel, (acnt || bcnt || ccnt) ? "dummy" : "null", set);
 		if (!acnt && !bcnt && !ccnt)
 		{
+			// SER/QSER stays set, holding back further events on the channel (SPRUH91D 16.2.3.3)
+			(qdma ? m_qser : m_ser) |= 1U << channel;
 			set_error(qdma ? m_qemr : m_emr, channel);
 		}
 	}
