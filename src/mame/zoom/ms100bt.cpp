@@ -108,7 +108,6 @@ public:
 
 protected:
 	virtual void machine_start() override ATTR_COLD;
-	virtual void machine_reset() override ATTR_COLD;
 
 private:
 	// encoder phase pins on GP1
@@ -153,10 +152,11 @@ private:
 	u8 m_mfi_reg[0x100] = { };
 	u8 m_mfi_ptr = 0;
 	bool m_mfi_address_phase = false;
+	// the CPU's GPIO inputs start high, the idle level of every switch and encoder phase
 	u8 m_dial[3] = { };
-	s32 m_steps[3] = { };      // detents still to send, positive means phase A leads
-	u8 m_phase[3] = { };       // bit 0 = phase A level, bit 1 = phase B level
-	bool m_half_step[3] = { }; // one phase has moved, the other is next
+	s32 m_steps[3] = { };        // detents still to send, positive means phase A leads
+	u8 m_phase[3] = { 3, 3, 3 }; // bit 0 = phase A level, bit 1 = phase B level; detents sit with both equal
+	bool m_half_step[3] = { };   // one phase has moved, the other is next
 };
 
 
@@ -278,19 +278,6 @@ bool ms100bt_state::mfi_write(u8 data)
 u8 ms100bt_state::mfi_read()
 {
 	return m_mfi_reg[m_mfi_ptr++];
-}
-
-void ms100bt_state::machine_reset()
-{
-	for (u32 i = 0; i < 3; i++)
-	{
-		m_dial[i] = m_encoder[i]->read();
-		m_steps[i] = 0;
-		m_phase[i] = 3; // detents sit with both phases equal
-		m_half_step[i] = false;
-	}
-	m_encoder_timer->adjust(attotime::never);
-	update_inputs();
 }
 
 
@@ -440,16 +427,16 @@ void ms100bt_state::ms100bt(machine_config &config)
 INPUT_PORTS_START(ms100bt)
 	PORT_START("GP0")
 	PORT_BIT(0xff0f, IP_ACTIVE_LOW, IPT_UNUSED)
-	PORT_BIT(0x0010, IP_ACTIVE_LOW, IPT_OTHER) PORT_NAME("Right") PORT_CODE(KEYCODE_RIGHT) PORT_CHANGED_MEMBER(DEVICE_SELF, FUNC(ms100bt_state::input_changed), 0)
-	PORT_BIT(0x0020, IP_ACTIVE_LOW, IPT_OTHER) PORT_NAME("Down") PORT_CODE(KEYCODE_DOWN) PORT_CHANGED_MEMBER(DEVICE_SELF, FUNC(ms100bt_state::input_changed), 0)
-	PORT_BIT(0x0040, IP_ACTIVE_LOW, IPT_OTHER) PORT_NAME("Left") PORT_CODE(KEYCODE_LEFT) PORT_CHANGED_MEMBER(DEVICE_SELF, FUNC(ms100bt_state::input_changed), 0)
-	PORT_BIT(0x0080, IP_ACTIVE_LOW, IPT_OTHER) PORT_NAME("Up") PORT_CODE(KEYCODE_UP) PORT_CHANGED_MEMBER(DEVICE_SELF, FUNC(ms100bt_state::input_changed), 0)
+	PORT_BIT(0x0010, IP_ACTIVE_LOW, IPT_OTHER) PORT_NAME("Right") PORT_CODE(KEYCODE_6_PAD) PORT_CHANGED_MEMBER(DEVICE_SELF, FUNC(ms100bt_state::input_changed), 0)
+	PORT_BIT(0x0020, IP_ACTIVE_LOW, IPT_OTHER) PORT_NAME("Down") PORT_CODE(KEYCODE_2_PAD) PORT_CHANGED_MEMBER(DEVICE_SELF, FUNC(ms100bt_state::input_changed), 0)
+	PORT_BIT(0x0040, IP_ACTIVE_LOW, IPT_OTHER) PORT_NAME("Left") PORT_CODE(KEYCODE_4_PAD) PORT_CHANGED_MEMBER(DEVICE_SELF, FUNC(ms100bt_state::input_changed), 0)
+	PORT_BIT(0x0080, IP_ACTIVE_LOW, IPT_OTHER) PORT_NAME("Up") PORT_CODE(KEYCODE_8_PAD) PORT_CHANGED_MEMBER(DEVICE_SELF, FUNC(ms100bt_state::input_changed), 0)
 
 	PORT_START("GP1")
 	PORT_BIT(0xf4ff, IP_ACTIVE_LOW, IPT_UNUSED) // encoder phases are added by update_inputs()
-	PORT_BIT(0x0100, IP_ACTIVE_LOW, IPT_OTHER) PORT_NAME("Knob 1 Push (Menu)") PORT_CODE(KEYCODE_E) PORT_CHANGED_MEMBER(DEVICE_SELF, FUNC(ms100bt_state::input_changed), 0)
-	PORT_BIT(0x0200, IP_ACTIVE_LOW, IPT_OTHER) PORT_NAME("Knob 2 Push (Memory)") PORT_CODE(KEYCODE_D) PORT_CHANGED_MEMBER(DEVICE_SELF, FUNC(ms100bt_state::input_changed), 0)
-	PORT_BIT(0x0800, IP_ACTIVE_LOW, IPT_OTHER) PORT_NAME("Knob 3 Push (Page)") PORT_CODE(KEYCODE_C) PORT_CHANGED_MEMBER(DEVICE_SELF, FUNC(ms100bt_state::input_changed), 0)
+	PORT_BIT(0x0100, IP_ACTIVE_LOW, IPT_OTHER) PORT_NAME("Knob 1 Push (Menu)") PORT_CODE(KEYCODE_1) PORT_CHANGED_MEMBER(DEVICE_SELF, FUNC(ms100bt_state::input_changed), 0)
+	PORT_BIT(0x0200, IP_ACTIVE_LOW, IPT_OTHER) PORT_NAME("Knob 2 Push (Memory)") PORT_CODE(KEYCODE_2) PORT_CHANGED_MEMBER(DEVICE_SELF, FUNC(ms100bt_state::input_changed), 0)
+	PORT_BIT(0x0800, IP_ACTIVE_LOW, IPT_OTHER) PORT_NAME("Knob 3 Push (Page)") PORT_CODE(KEYCODE_3) PORT_CHANGED_MEMBER(DEVICE_SELF, FUNC(ms100bt_state::input_changed), 0)
 
 	PORT_START("GP2")
 	PORT_BIT(0xfff7, IP_ACTIVE_LOW, IPT_UNUSED)
