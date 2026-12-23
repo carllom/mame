@@ -36,20 +36,8 @@ st7565_device::st7565_device(machine_config const &mconfig, char const *tag, dev
 st7565_device::st7565_device(machine_config const &mconfig, device_type type, char const *tag, device_t *owner, u32 clock) :
 	device_t(mconfig, type, tag, owner, clock),
 	m_ram{},
-	m_page(0),
-	m_column(0),
 	m_rmw_column(0),
-	m_start_line(0),
-	m_pending(0),
-	m_volume(0),
-	m_power(0),
 	m_bus_holder(0),
-	m_display_on(false),
-	m_adc_reverse(false),
-	m_com_reverse(false),
-	m_inverse(false),
-	m_all_on(false),
-	m_rmw(false),
 	m_reset(false)
 {
 }
@@ -124,14 +112,15 @@ u8 st7565_device::read(offs_t offset)
 
 u8 st7565_device::status_r()
 {
-	// BUSY is never set: processing is instant
-	return (m_adc_reverse ? 0x40 : 0x00) | (m_display_on ? 0x00 : 0x20) | (m_reset ? 0x10 : 0x00);
+	// processing is instant, so BUSY is only set with RESET
+	return (m_adc_reverse ? 0x40 : 0x00) | (m_display_on ? 0x00 : 0x20) | (m_reset ? 0x90 : 0x00);
 }
 
 void st7565_device::data_w(u8 data)
 {
 	if (m_reset)
 		return;
+	m_bus_holder = data;
 	if ((m_page < PAGES) && (m_column < COLUMNS))
 		m_ram[m_page * COLUMNS + m_column] = data;
 	if (m_column < (COLUMNS - 1))
@@ -140,7 +129,7 @@ void st7565_device::data_w(u8 data)
 
 u8 st7565_device::data_r()
 {
-	// the bus holder gives the data the previous read fetched, so a dummy read follows an address set or a write
+	// the bus holder gives the data the previous access left in it, so a dummy read follows an address set or a write
 	u8 const data = m_bus_holder;
 	if (!m_reset && !machine().side_effects_disabled())
 	{
@@ -163,7 +152,7 @@ void st7565_device::control_w(u8 data)
 		{
 		case 0x81: m_volume = data & 0x3f; break;
 		case 0xf8: break; // booster ratio
-		case 0xac: case 0xad: break; // static indicator register
+		case 0xad: break; // static indicator register
 		}
 		m_pending = 0;
 		return;
@@ -199,7 +188,8 @@ void st7565_device::control_w(u8 data)
 	case 0xa2: case 0xa3: break; // LCD bias
 	case 0xa4: case 0xa5: m_all_on = BIT(data, 0); break;
 	case 0xa6: case 0xa7: m_inverse = BIT(data, 0); break;
-	case 0x81: case 0xf8: case 0xac: case 0xad: m_pending = data; break;
+	case 0xac: break; // static indicator off
+	case 0x81: case 0xf8: case 0xad: m_pending = data; break; // static indicator on takes its register next
 	case 0xe0: m_rmw = true; m_rmw_column = m_column; break;
 	case 0xee: m_rmw = false; m_column = m_rmw_column; break;
 	case 0xe2: internal_reset(); break;
