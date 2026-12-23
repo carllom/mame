@@ -1154,18 +1154,6 @@ end
 
 --------------------------------------------------
 --
---@src/devices/video/nt7534.h,VIDEOS["NT7534"] = true
---------------------------------------------------
-
-if VIDEOS["NT7534"] then
-	files {
-		MAME_DIR .. "src/devices/video/nt7534.cpp",
-		MAME_DIR .. "src/devices/video/nt7534.h",
-	}
-end
-
---------------------------------------------------
---
 --@src/devices/video/pc_vga.h,VIDEOS["PC_VGA"] = true
 --------------------------------------------------
 

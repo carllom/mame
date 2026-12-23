@@ -30,7 +30,7 @@
 
 #include "emu.h"
 #include "cpu/mcs51/i80c52.h"
-#include "video/nt7534.h"
+#include "video/st7565.h"
 #include "emupal.h"
 #include "screen.h"
 
@@ -58,6 +58,7 @@ private:
 	uint8_t p3_r();
 	void p3_w(uint8_t data);
 	void controlidx628_palette(palette_device &palette) const;
+	uint32_t screen_update(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect);
 
 	void data_map(address_map &map) ATTR_COLD;
 
@@ -66,6 +67,7 @@ private:
 	uint8_t m_p0_data = 0xff;
 	uint8_t m_p1_data = 0xff;
 	uint8_t m_p3_data = 0xff;
+	bitmap_ind16 m_lcd_bitmap;
 };
 
 
@@ -74,6 +76,8 @@ void controlidx628_state::machine_start()
 	m_p0_data = 0xff;
 	m_p1_data = 0xff;
 	m_p3_data = 0xff;
+
+	m_lcd_bitmap.allocate(132, 65);
 
 	save_item(NAME(m_p0_data));
 	save_item(NAME(m_p1_data));
@@ -128,6 +132,20 @@ void controlidx628_state::p3_w(uint8_t data)
 	m_p3_data = data;
 }
 
+uint32_t controlidx628_state::screen_update(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect)
+{
+	// the panel's top row seems to be COM32 and its left column SEG131 (TODO: verify)
+	m_lcdc->screen_update(screen, m_lcd_bitmap, m_lcd_bitmap.cliprect());
+	for (int y = cliprect.top(); y <= cliprect.bottom(); y++)
+	{
+		uint16_t const *const src = &m_lcd_bitmap.pix((y + 32) & 63);
+		uint16_t *const dst = &bitmap.pix(y);
+		for (int x = cliprect.left(); x <= cliprect.right(); x++)
+			dst[x] = src[131 - x];
+	}
+	return 0;
+}
+
 /*************************
 *      Input ports       *
 *************************/
@@ -165,7 +183,7 @@ void controlidx628_state::controlidx628(machine_config &config)
 	screen.set_vblank_time(ATTOSECONDS_IN_USEC(2500)); // not accurate
 	screen.set_size(132, 65);
 	screen.set_visarea(3, 130, 0, 63);
-	screen.set_screen_update("nt7534", FUNC(nt7534_device::screen_update));
+	screen.set_screen_update(FUNC(controlidx628_state::screen_update));
 	screen.set_palette("palette");
 
 	PALETTE(config, "palette", FUNC(controlidx628_state::controlidx628_palette), 2);
