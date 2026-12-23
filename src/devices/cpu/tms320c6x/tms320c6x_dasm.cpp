@@ -68,136 +68,132 @@ struct table_entry
 	u8 pairs;
 };
 
-#define E(o, op, f, p) { o, dasm::OP_##op, f, p }
-
 // .L unit, op in bits 11:5
 constexpr table_entry L_TABLE[] =
 {
-	E(0x03, ADD, RR, 0), E(0x23, ADD_IIL, RR, PD), E(0x21, ADD_IL, XL, PB | PD), E(0x02, ADD, CR, 0), E(0x20, ADD_IL, CL, PB | PD),
-	E(0x2b, ADDU_IIL, RR, PD), E(0x29, ADDU_IL, XL, PB | PD),
-	E(0x05, ADD2, RR, 0), E(0x65, ADD4, RR, 0),
-	E(0x18, ADDDP, RR, PA | PB | PD), E(0x10, ADDSP, RR, 0),
-	E(0x7b, AND, RR, 0), E(0x7a, AND, CR, 0), E(0x7c, ANDN, RR, 0),
-	E(0x53, CMPEQ, RR, 0), E(0x52, CMPEQ, CR, 0), E(0x51, CMPEQ_L, XL, PB), E(0x50, CMPEQ_L, CL, PB),
-	E(0x47, CMPGT, RR, 0), E(0x46, CMPGT, CR, 0), E(0x45, CMPGT_L, XL, PB), E(0x44, CMPGT_L, CL, PB),
-	E(0x4f, CMPGTU, RR, 0), E(0x4e, CMPGTU, UR, 0), E(0x4d, CMPGTU_L, XL, PB), E(0x4c, CMPGTU_L, UL, PB),
-	E(0x57, CMPLT, RR, 0), E(0x56, CMPLT, CR, 0), E(0x55, CMPLT_L, XL, PB), E(0x54, CMPLT_L, CL, PB),
-	E(0x5f, CMPLTU, RR, 0), E(0x5e, CMPLTU, UR, 0), E(0x5d, CMPLTU_L, XL, PB), E(0x5c, CMPLTU_L, UL, PB),
-	E(0x08, DPINT, LU, PB), E(0x09, DPSP, LU, PB), E(0x01, DPTRUNC, LU, PB),
-	E(0x39, INTDP, RU, PD), E(0x3b, INTDPU, RU, PD), E(0x4a, INTSP, RU, 0), E(0x49, INTSPU, RU, 0),
-	E(0x6b, LMBD, RR, 0), E(0x6a, LMBD, CR, 0),
-	E(0x42, MAX2, RR, 0), E(0x43, MAXU4, RR, 0), E(0x41, MIN2, RR, 0), E(0x48, MINU4, RR, 0),
-	E(0x63, NORM, RU, 0), E(0x60, NORM_L, LU, PB),
-	E(0x7f, OR, RR, 0), E(0x7e, OR, CR, 0),
-	E(0x00, PACK2, RR, 0), E(0x1e, PACKH2, RR, 0), E(0x69, PACKH4, RR, 0), E(0x1c, PACKHL2, RR, 0),
-	E(0x1b, PACKLH2, RR, 0), E(0x68, PACKL4, RR, 0),
-	E(0x13, SADD, RR, 0), E(0x31, SADD_L, XL, PB | PD), E(0x12, SADD, CR, 0), E(0x30, SADD_L, CL, PB | PD),
-	E(0x40, SAT, LU, PB),
-	E(0x61, SHLMB, RR, 0), E(0x62, SHRMB, RR, 0),
-	E(0x0a, SPINT, RU, 0), E(0x0b, SPTRUNC, RU, 0),
-	E(0x0f, SSUB, RR, 0), E(0x1f, SSUB, SW, 0), E(0x0e, SSUB, CR, 0), E(0x2c, SSUB_L, CL, PB | PD),
-	E(0x64, SSUB2, RR, 0),
-	E(0x07, SUB, RR, 0), E(0x17, SUB, SW, 0), E(0x27, SUB_IIL, RR, PD), E(0x37, SUB_IIL, SW, PD),
-	E(0x06, SUB, CR, 0), E(0x24, SUB_IL, CL, PB | PD),
-	E(0x5a, SUBABS4, RR, 0), E(0x4b, SUBC, RR, 0),
-	E(0x19, SUBDP, RR, PA | PB | PD), E(0x1d, SUBDP, SW, PA | PB | PD),
-	E(0x11, SUBSP, RR, 0), E(0x15, SUBSP, SW, 0),
-	E(0x2f, SUBU_IIL, RR, PD), E(0x3f, SUBU_IIL, SW, PD),
-	E(0x04, SUB2, RR, 0), E(0x66, SUB4, RR, 0),
-	E(0x6f, XOR, RR, 0), E(0x6e, XOR, CR, 0),
-	E(0x38, ABS_L, LU, PB | PD)
+	{ 0x03, dasm::OP_ADD, RR, 0 }, { 0x23, dasm::OP_ADD_IIL, RR, PD }, { 0x21, dasm::OP_ADD_IL, XL, PB | PD }, { 0x02, dasm::OP_ADD, CR, 0 }, { 0x20, dasm::OP_ADD_IL, CL, PB | PD },
+	{ 0x2b, dasm::OP_ADDU_IIL, RR, PD }, { 0x29, dasm::OP_ADDU_IL, XL, PB | PD },
+	{ 0x05, dasm::OP_ADD2, RR, 0 }, { 0x65, dasm::OP_ADD4, RR, 0 },
+	{ 0x18, dasm::OP_ADDDP, RR, PA | PB | PD }, { 0x10, dasm::OP_ADDSP, RR, 0 },
+	{ 0x7b, dasm::OP_AND, RR, 0 }, { 0x7a, dasm::OP_AND, CR, 0 }, { 0x7c, dasm::OP_ANDN, RR, 0 },
+	{ 0x53, dasm::OP_CMPEQ, RR, 0 }, { 0x52, dasm::OP_CMPEQ, CR, 0 }, { 0x51, dasm::OP_CMPEQ_L, XL, PB }, { 0x50, dasm::OP_CMPEQ_L, CL, PB },
+	{ 0x47, dasm::OP_CMPGT, RR, 0 }, { 0x46, dasm::OP_CMPGT, CR, 0 }, { 0x45, dasm::OP_CMPGT_L, XL, PB }, { 0x44, dasm::OP_CMPGT_L, CL, PB },
+	{ 0x4f, dasm::OP_CMPGTU, RR, 0 }, { 0x4e, dasm::OP_CMPGTU, UR, 0 }, { 0x4d, dasm::OP_CMPGTU_L, XL, PB }, { 0x4c, dasm::OP_CMPGTU_L, UL, PB },
+	{ 0x57, dasm::OP_CMPLT, RR, 0 }, { 0x56, dasm::OP_CMPLT, CR, 0 }, { 0x55, dasm::OP_CMPLT_L, XL, PB }, { 0x54, dasm::OP_CMPLT_L, CL, PB },
+	{ 0x5f, dasm::OP_CMPLTU, RR, 0 }, { 0x5e, dasm::OP_CMPLTU, UR, 0 }, { 0x5d, dasm::OP_CMPLTU_L, XL, PB }, { 0x5c, dasm::OP_CMPLTU_L, UL, PB },
+	{ 0x08, dasm::OP_DPINT, LU, PB }, { 0x09, dasm::OP_DPSP, LU, PB }, { 0x01, dasm::OP_DPTRUNC, LU, PB },
+	{ 0x39, dasm::OP_INTDP, RU, PD }, { 0x3b, dasm::OP_INTDPU, RU, PD }, { 0x4a, dasm::OP_INTSP, RU, 0 }, { 0x49, dasm::OP_INTSPU, RU, 0 },
+	{ 0x6b, dasm::OP_LMBD, RR, 0 }, { 0x6a, dasm::OP_LMBD, CR, 0 },
+	{ 0x42, dasm::OP_MAX2, RR, 0 }, { 0x43, dasm::OP_MAXU4, RR, 0 }, { 0x41, dasm::OP_MIN2, RR, 0 }, { 0x48, dasm::OP_MINU4, RR, 0 },
+	{ 0x63, dasm::OP_NORM, RU, 0 }, { 0x60, dasm::OP_NORM_L, LU, PB },
+	{ 0x7f, dasm::OP_OR, RR, 0 }, { 0x7e, dasm::OP_OR, CR, 0 },
+	{ 0x00, dasm::OP_PACK2, RR, 0 }, { 0x1e, dasm::OP_PACKH2, RR, 0 }, { 0x69, dasm::OP_PACKH4, RR, 0 }, { 0x1c, dasm::OP_PACKHL2, RR, 0 },
+	{ 0x1b, dasm::OP_PACKLH2, RR, 0 }, { 0x68, dasm::OP_PACKL4, RR, 0 },
+	{ 0x13, dasm::OP_SADD, RR, 0 }, { 0x31, dasm::OP_SADD_L, XL, PB | PD }, { 0x12, dasm::OP_SADD, CR, 0 }, { 0x30, dasm::OP_SADD_L, CL, PB | PD },
+	{ 0x40, dasm::OP_SAT, LU, PB },
+	{ 0x61, dasm::OP_SHLMB, RR, 0 }, { 0x62, dasm::OP_SHRMB, RR, 0 },
+	{ 0x0a, dasm::OP_SPINT, RU, 0 }, { 0x0b, dasm::OP_SPTRUNC, RU, 0 },
+	{ 0x0f, dasm::OP_SSUB, RR, 0 }, { 0x1f, dasm::OP_SSUB, SW, 0 }, { 0x0e, dasm::OP_SSUB, CR, 0 }, { 0x2c, dasm::OP_SSUB_L, CL, PB | PD },
+	{ 0x64, dasm::OP_SSUB2, RR, 0 },
+	{ 0x07, dasm::OP_SUB, RR, 0 }, { 0x17, dasm::OP_SUB, SW, 0 }, { 0x27, dasm::OP_SUB_IIL, RR, PD }, { 0x37, dasm::OP_SUB_IIL, SW, PD },
+	{ 0x06, dasm::OP_SUB, CR, 0 }, { 0x24, dasm::OP_SUB_IL, CL, PB | PD },
+	{ 0x5a, dasm::OP_SUBABS4, RR, 0 }, { 0x4b, dasm::OP_SUBC, RR, 0 },
+	{ 0x19, dasm::OP_SUBDP, RR, PA | PB | PD }, { 0x1d, dasm::OP_SUBDP, SW, PA | PB | PD },
+	{ 0x11, dasm::OP_SUBSP, RR, 0 }, { 0x15, dasm::OP_SUBSP, SW, 0 },
+	{ 0x2f, dasm::OP_SUBU_IIL, RR, PD }, { 0x3f, dasm::OP_SUBU_IIL, SW, PD },
+	{ 0x04, dasm::OP_SUB2, RR, 0 }, { 0x66, dasm::OP_SUB4, RR, 0 },
+	{ 0x6f, dasm::OP_XOR, RR, 0 }, { 0x6e, dasm::OP_XOR, CR, 0 },
+	{ 0x38, dasm::OP_ABS_L, LU, PB | PD }
 };
 
 // .L unit nonconditional (creg/z = 0001), op in bits 11:5
 constexpr table_entry L_NC_TABLE[] =
 {
-	E(0x0c, ADDSUB, RR, PD), E(0x0d, ADDSUB2, RR, PD), E(0x34, DPACK2, RR, PD), E(0x33, DPACKX2, RR, PD),
-	E(0x0e, SADDSUB, RR, PD), E(0x0f, SADDSUB2, RR, PD), E(0x36, SHFL3, RR, PD)
+	{ 0x0c, dasm::OP_ADDSUB, RR, PD }, { 0x0d, dasm::OP_ADDSUB2, RR, PD }, { 0x34, dasm::OP_DPACK2, RR, PD }, { 0x33, dasm::OP_DPACKX2, RR, PD },
+	{ 0x0e, dasm::OP_SADDSUB, RR, PD }, { 0x0f, dasm::OP_SADDSUB2, RR, PD }, { 0x36, dasm::OP_SHFL3, RR, PD }
 };
 
 // .S unit floating-point add/subtract, op in bits 11:5
 constexpr table_entry S_FP_TABLE[] =
 {
-	E(0x70, ADDSP, RR, 0), E(0x72, ADDDP, RR, PA | PB | PD), E(0x71, SUBSP, RR, 0), E(0x75, SUBSP, SX, 0),
-	E(0x73, SUBDP, RR, PA | PB | PD), E(0x77, SUBDP, SX, PA | PB | PD)
+	{ 0x70, dasm::OP_ADDSP, RR, 0 }, { 0x72, dasm::OP_ADDDP, RR, PA | PB | PD }, { 0x71, dasm::OP_SUBSP, RR, 0 }, { 0x75, dasm::OP_SUBSP, SX, 0 },
+	{ 0x73, dasm::OP_SUBDP, RR, PA | PB | PD }, { 0x77, dasm::OP_SUBDP, SX, PA | PB | PD }
 };
 
 // .S unit, op in bits 11:6
 constexpr table_entry S_TABLE[] =
 {
-	E(0x07, ADD, RR, 0), E(0x06, ADD, CR, 0), E(0x01, ADD2, RR, 0),
-	E(0x1f, AND, RR, 0), E(0x1e, AND, CR, 0),
-	E(0x3f, CLR, SR, 0), E(0x2f, EXT, SR, 0), E(0x2b, EXTU, SR, 0), E(0x3b, SET, SR, 0),
-	E(0x1d, CMPEQ2, RR, 0), E(0x1c, CMPEQ4, RR, 0), E(0x14, CMPGT2, RR, 0), E(0x15, CMPGTU4, RR, 0),
-	E(0x28, CMPEQDP, RR, PA | PB), E(0x29, CMPGTDP, RR, PA | PB), E(0x2a, CMPLTDP, RR, PA | PB),
-	E(0x38, CMPEQSP, RR, 0), E(0x39, CMPGTSP, RR, 0), E(0x3a, CMPLTSP, RR, 0),
-	E(0x1b, OR, RR, 0), E(0x1a, OR, CR, 0),
-	E(0x09, PACKH2, RR, 0), E(0x08, PACKHL2, RR, 0), E(0x10, PACKLH2, RR, 0),
-	E(0x2d, RCPDP, LU, PB | PD), E(0x3d, RCPSP, RU, 0), E(0x2e, RSQRDP, LU, PB | PD), E(0x3e, RSQRSP, RU, 0),
-	E(0x2c, ABSDP, LU, PB | PD),
-	E(0x20, SADD, RR, 0),
-	E(0x33, SHL, SR, 0), E(0x31, SHL_L, LR, PA | PD), E(0x13, SHL_UL, SR, PD),
-	E(0x32, SHL, SC, 0), E(0x30, SHL_L, LC, PA | PD), E(0x12, SHL_UL, SC, PD),
-	E(0x37, SHR, SR, 0), E(0x35, SHR_L, LR, PA | PD), E(0x36, SHR, SC, 0), E(0x34, SHR_L, LC, PA | PD),
-	E(0x27, SHRU, SR, 0), E(0x25, SHRU_L, LR, PA | PD), E(0x26, SHRU, SC, 0), E(0x24, SHRU_L, LC, PA | PD),
-	E(0x18, SHR2, SC, 0), E(0x19, SHRU2, SC, 0),
-	E(0x02, SPDP, RU, PD),
-	E(0x23, SSHL, SR, 0), E(0x22, SSHL, SC, 0),
-	E(0x17, SUB, RR, 0), E(0x16, SUB, CR, 0), E(0x11, SUB2, RR, 0),
-	E(0x0b, XOR, RR, 0), E(0x0a, XOR, CR, 0)
+	{ 0x07, dasm::OP_ADD, RR, 0 }, { 0x06, dasm::OP_ADD, CR, 0 }, { 0x01, dasm::OP_ADD2, RR, 0 },
+	{ 0x1f, dasm::OP_AND, RR, 0 }, { 0x1e, dasm::OP_AND, CR, 0 },
+	{ 0x3f, dasm::OP_CLR, SR, 0 }, { 0x2f, dasm::OP_EXT, SR, 0 }, { 0x2b, dasm::OP_EXTU, SR, 0 }, { 0x3b, dasm::OP_SET, SR, 0 },
+	{ 0x1d, dasm::OP_CMPEQ2, RR, 0 }, { 0x1c, dasm::OP_CMPEQ4, RR, 0 }, { 0x14, dasm::OP_CMPGT2, RR, 0 }, { 0x15, dasm::OP_CMPGTU4, RR, 0 },
+	{ 0x28, dasm::OP_CMPEQDP, RR, PA | PB }, { 0x29, dasm::OP_CMPGTDP, RR, PA | PB }, { 0x2a, dasm::OP_CMPLTDP, RR, PA | PB },
+	{ 0x38, dasm::OP_CMPEQSP, RR, 0 }, { 0x39, dasm::OP_CMPGTSP, RR, 0 }, { 0x3a, dasm::OP_CMPLTSP, RR, 0 },
+	{ 0x1b, dasm::OP_OR, RR, 0 }, { 0x1a, dasm::OP_OR, CR, 0 },
+	{ 0x09, dasm::OP_PACKH2, RR, 0 }, { 0x08, dasm::OP_PACKHL2, RR, 0 }, { 0x10, dasm::OP_PACKLH2, RR, 0 },
+	{ 0x2d, dasm::OP_RCPDP, LU, PB | PD }, { 0x3d, dasm::OP_RCPSP, RU, 0 }, { 0x2e, dasm::OP_RSQRDP, LU, PB | PD }, { 0x3e, dasm::OP_RSQRSP, RU, 0 },
+	{ 0x2c, dasm::OP_ABSDP, LU, PB | PD },
+	{ 0x20, dasm::OP_SADD, RR, 0 },
+	{ 0x33, dasm::OP_SHL, SR, 0 }, { 0x31, dasm::OP_SHL_L, LR, PA | PD }, { 0x13, dasm::OP_SHL_UL, SR, PD },
+	{ 0x32, dasm::OP_SHL, SC, 0 }, { 0x30, dasm::OP_SHL_L, LC, PA | PD }, { 0x12, dasm::OP_SHL_UL, SC, PD },
+	{ 0x37, dasm::OP_SHR, SR, 0 }, { 0x35, dasm::OP_SHR_L, LR, PA | PD }, { 0x36, dasm::OP_SHR, SC, 0 }, { 0x34, dasm::OP_SHR_L, LC, PA | PD },
+	{ 0x27, dasm::OP_SHRU, SR, 0 }, { 0x25, dasm::OP_SHRU_L, LR, PA | PD }, { 0x26, dasm::OP_SHRU, SC, 0 }, { 0x24, dasm::OP_SHRU_L, LC, PA | PD },
+	{ 0x18, dasm::OP_SHR2, SC, 0 }, { 0x19, dasm::OP_SHRU2, SC, 0 },
+	{ 0x02, dasm::OP_SPDP, RU, PD },
+	{ 0x23, dasm::OP_SSHL, SR, 0 }, { 0x22, dasm::OP_SSHL, SC, 0 },
+	{ 0x17, dasm::OP_SUB, RR, 0 }, { 0x16, dasm::OP_SUB, CR, 0 }, { 0x11, dasm::OP_SUB2, RR, 0 },
+	{ 0x0b, dasm::OP_XOR, RR, 0 }, { 0x0a, dasm::OP_XOR, CR, 0 }
 };
 
 // .S unit extended, op in bits 9:6
 constexpr table_entry S_EXT_TABLE[] =
 {
-	E(0x0, SADD2, RR, 0), E(0x1, SADDUS2, RR, 0), E(0x2, SPACK2, RR, 0), E(0x3, SADDU4, RR, 0),
-	E(0x4, SPACKU4, RR, 0), E(0x5, SUB, SX, 0), E(0x6, ANDN, RR, 0), E(0x7, SHR2, SR, 0), E(0x8, SHRU2, SR, 0),
-	E(0x9, SHLMB, RR, 0), E(0xa, SHRMB, RR, 0), E(0xb, DMV, RR, PD), E(0xc, MIN2, RR, 0),
-	E(0xd, MAX2, RR, 0), E(0xf, PACK2, RR, 0)
+	{ 0x0, dasm::OP_SADD2, RR, 0 }, { 0x1, dasm::OP_SADDUS2, RR, 0 }, { 0x2, dasm::OP_SPACK2, RR, 0 }, { 0x3, dasm::OP_SADDU4, RR, 0 },
+	{ 0x4, dasm::OP_SPACKU4, RR, 0 }, { 0x5, dasm::OP_SUB, SX, 0 }, { 0x6, dasm::OP_ANDN, RR, 0 }, { 0x7, dasm::OP_SHR2, SR, 0 }, { 0x8, dasm::OP_SHRU2, SR, 0 },
+	{ 0x9, dasm::OP_SHLMB, RR, 0 }, { 0xa, dasm::OP_SHRMB, RR, 0 }, { 0xb, dasm::OP_DMV, RR, PD }, { 0xc, dasm::OP_MIN2, RR, 0 },
+	{ 0xd, dasm::OP_MAX2, RR, 0 }, { 0xf, dasm::OP_PACK2, RR, 0 }
 };
 
 // .M unit, op in bits 11:7
 constexpr table_entry M_TABLE[] =
 {
-	E(0x19, MPY, RR, 0), E(0x18, MPY, CR, 0), E(0x01, MPYH, RR, 0), E(0x09, MPYHL, RR, 0),
-	E(0x0f, MPYHLU, RR, 0), E(0x0b, MPYHSLU, RR, 0), E(0x03, MPYHSU, RR, 0), E(0x07, MPYHU, RR, 0),
-	E(0x0d, MPYHULS, RR, 0), E(0x05, MPYHUS, RR, 0), E(0x11, MPYLH, RR, 0), E(0x17, MPYLHU, RR, 0),
-	E(0x13, MPYLSHU, RR, 0), E(0x15, MPYLUHS, RR, 0), E(0x1b, MPYSU, RR, 0), E(0x1e, MPYSU, CR, 0),
-	E(0x1f, MPYU, RR, 0), E(0x1d, MPYUS, RR, 0), E(0x1a, SMPY, RR, 0), E(0x02, SMPYH, RR, 0),
-	E(0x0a, SMPYHL, RR, 0), E(0x12, SMPYLH, RR, 0), E(0x04, MPYI, RR, 0), E(0x06, MPYI, CR, 0),
-	E(0x08, MPYID, RR, PD), E(0x0c, MPYID, CR, PD), E(0x1c, MPYSP, RR, 0), E(0x0e, MPYDP, RR, PA | PB | PD),
-	E(0x10, MPY32, RR, 0), E(0x14, MPY32_64, RR, PD), E(0x16, MPY32SU, RR, PD)
+	{ 0x19, dasm::OP_MPY, RR, 0 }, { 0x18, dasm::OP_MPY, CR, 0 }, { 0x01, dasm::OP_MPYH, RR, 0 }, { 0x09, dasm::OP_MPYHL, RR, 0 },
+	{ 0x0f, dasm::OP_MPYHLU, RR, 0 }, { 0x0b, dasm::OP_MPYHSLU, RR, 0 }, { 0x03, dasm::OP_MPYHSU, RR, 0 }, { 0x07, dasm::OP_MPYHU, RR, 0 },
+	{ 0x0d, dasm::OP_MPYHULS, RR, 0 }, { 0x05, dasm::OP_MPYHUS, RR, 0 }, { 0x11, dasm::OP_MPYLH, RR, 0 }, { 0x17, dasm::OP_MPYLHU, RR, 0 },
+	{ 0x13, dasm::OP_MPYLSHU, RR, 0 }, { 0x15, dasm::OP_MPYLUHS, RR, 0 }, { 0x1b, dasm::OP_MPYSU, RR, 0 }, { 0x1e, dasm::OP_MPYSU, CR, 0 },
+	{ 0x1f, dasm::OP_MPYU, RR, 0 }, { 0x1d, dasm::OP_MPYUS, RR, 0 }, { 0x1a, dasm::OP_SMPY, RR, 0 }, { 0x02, dasm::OP_SMPYH, RR, 0 },
+	{ 0x0a, dasm::OP_SMPYHL, RR, 0 }, { 0x12, dasm::OP_SMPYLH, RR, 0 }, { 0x04, dasm::OP_MPYI, RR, 0 }, { 0x06, dasm::OP_MPYI, CR, 0 },
+	{ 0x08, dasm::OP_MPYID, RR, PD }, { 0x0c, dasm::OP_MPYID, CR, PD }, { 0x1c, dasm::OP_MPYSP, RR, 0 }, { 0x0e, dasm::OP_MPYDP, RR, PA | PB | PD },
+	{ 0x10, dasm::OP_MPY32, RR, 0 }, { 0x14, dasm::OP_MPY32_64, RR, PD }, { 0x16, dasm::OP_MPY32SU, RR, PD }
 };
 
 // .M unit extended, op in bits 10:6
 constexpr table_entry M_EXT_TABLE[] =
 {
-	E(0x13, AVG2, RR, 0), E(0x12, AVGU4, RR, 0), E(0x0c, DOTP2, RR, 0), E(0x0b, DOTP2_LL, RR, PD),
-	E(0x09, DOTPN2, RR, 0), E(0x07, DOTPNRSU2, RR, 0), E(0x0d, DOTPRSU2, RR, 0), E(0x02, DOTPSU4, RR, 0),
-	E(0x06, DOTPU4, RR, 0), E(0x11, GMPY4, RR, 0), E(0x14, MPYHI, RR, PD), E(0x10, MPYHIR, RR, 0),
-	E(0x15, MPYLI, RR, PD), E(0x0e, MPYLIR, RR, 0), E(0x16, MPYSPDP, RR, PB | PD), E(0x17, MPYSP2DP, RR, PD),
-	E(0x05, MPYSU4, RR, PD), E(0x04, MPYU4, RR, PD), E(0x00, MPY2, RR, PD), E(0x18, MPY32U, RR, PD),
-	E(0x19, MPY32US, RR, PD), E(0x01, SMPY2, RR, PD), E(0x1c, SSHVL, RR, 0), E(0x1a, SSHVR, RR, 0),
-	E(0x1d, ROTL, SR, 0), E(0x1e, ROTL, SC, 0)
+	{ 0x13, dasm::OP_AVG2, RR, 0 }, { 0x12, dasm::OP_AVGU4, RR, 0 }, { 0x0c, dasm::OP_DOTP2, RR, 0 }, { 0x0b, dasm::OP_DOTP2_LL, RR, PD },
+	{ 0x09, dasm::OP_DOTPN2, RR, 0 }, { 0x07, dasm::OP_DOTPNRSU2, RR, 0 }, { 0x0d, dasm::OP_DOTPRSU2, RR, 0 }, { 0x02, dasm::OP_DOTPSU4, RR, 0 },
+	{ 0x06, dasm::OP_DOTPU4, RR, 0 }, { 0x11, dasm::OP_GMPY4, RR, 0 }, { 0x14, dasm::OP_MPYHI, RR, PD }, { 0x10, dasm::OP_MPYHIR, RR, 0 },
+	{ 0x15, dasm::OP_MPYLI, RR, PD }, { 0x0e, dasm::OP_MPYLIR, RR, 0 }, { 0x16, dasm::OP_MPYSPDP, RR, PB | PD }, { 0x17, dasm::OP_MPYSP2DP, RR, PD },
+	{ 0x05, dasm::OP_MPYSU4, RR, PD }, { 0x04, dasm::OP_MPYU4, RR, PD }, { 0x00, dasm::OP_MPY2, RR, PD }, { 0x18, dasm::OP_MPY32U, RR, PD },
+	{ 0x19, dasm::OP_MPY32US, RR, PD }, { 0x01, dasm::OP_SMPY2, RR, PD }, { 0x1c, dasm::OP_SSHVL, RR, 0 }, { 0x1a, dasm::OP_SSHVR, RR, 0 },
+	{ 0x1d, dasm::OP_ROTL, SR, 0 }, { 0x1e, dasm::OP_ROTL, SC, 0 }
 };
 
 // .M unit extended nonconditional, op in bits 10:6
 constexpr table_entry M_NC_TABLE[] =
 {
-	E(0x0a, CMPY, RR, PD), E(0x0b, CMPYR, RR, 0), E(0x0c, CMPYR1, RR, 0), E(0x18, DDOTP4, RR, PD),
-	E(0x17, DDOTPH2, RR, PA | PD), E(0x15, DDOTPH2R, RR, PA), E(0x16, DDOTPL2, RR, PA | PD), E(0x14, DDOTPL2R, RR, PA),
-	E(0x1f, GMPY, RR, 0), E(0x0f, MPY2IR, RR, PD), E(0x19, SMPY32, RR, 0), E(0x1b, XORMPY, RR, 0)
+	{ 0x0a, dasm::OP_CMPY, RR, PD }, { 0x0b, dasm::OP_CMPYR, RR, 0 }, { 0x0c, dasm::OP_CMPYR1, RR, 0 }, { 0x18, dasm::OP_DDOTP4, RR, PD },
+	{ 0x17, dasm::OP_DDOTPH2, RR, PA | PD }, { 0x15, dasm::OP_DDOTPH2R, RR, PA }, { 0x16, dasm::OP_DDOTPL2, RR, PA | PD }, { 0x14, dasm::OP_DDOTPL2R, RR, PA },
+	{ 0x1f, dasm::OP_GMPY, RR, 0 }, { 0x0f, dasm::OP_MPY2IR, RR, PD }, { 0x19, dasm::OP_SMPY32, RR, 0 }, { 0x1b, dasm::OP_XORMPY, RR, 0 }
 };
 
 // .D unit extended, op in bits 9:6
 constexpr table_entry D_EXT_TABLE[] =
 {
-	E(0xa, ADD, RR, 0), E(0xb, ADD, CR, 0), E(0x4, ADD2, RR, 0), E(0x6, AND, RR, 0), E(0x7, AND, CR, 0),
-	E(0x0, ANDN, RR, 0), E(0x2, OR, RR, 0), E(0x3, OR, CR, 0), E(0xc, SUB, RR, 0), E(0x5, SUB2, RR, 0),
-	E(0xe, XOR, RR, 0), E(0xf, XOR, CR, 0)
+	{ 0xa, dasm::OP_ADD, RR, 0 }, { 0xb, dasm::OP_ADD, CR, 0 }, { 0x4, dasm::OP_ADD2, RR, 0 }, { 0x6, dasm::OP_AND, RR, 0 }, { 0x7, dasm::OP_AND, CR, 0 },
+	{ 0x0, dasm::OP_ANDN, RR, 0 }, { 0x2, dasm::OP_OR, RR, 0 }, { 0x3, dasm::OP_OR, CR, 0 }, { 0xc, dasm::OP_SUB, RR, 0 }, { 0x5, dasm::OP_SUB2, RR, 0 },
+	{ 0xe, dasm::OP_XOR, RR, 0 }, { 0xf, dasm::OP_XOR, CR, 0 }
 };
-
-#undef E
 
 template <std::size_t N>
 constexpr table_entry const *lookup(table_entry const (&table)[N], u32 opfield)

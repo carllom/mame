@@ -10,6 +10,8 @@
 #include "cpu/drcuml.h"
 
 #include <bit>
+#include <memory>
+#include <vector>
 
 // interrupt inputs: INT4-INT15 use input lines 4-15, NMI is INPUT_LINE_NMI
 class tms320c674x_device : public cpu_device
@@ -305,20 +307,20 @@ private:
 
 	// loop buffer, shared with the recompiler (tms320c674xlb.ipp)
 	struct lb_cpu_env;
-	template <typename Env> void lb_packet(loop_buffer &lb, Env &env, insn const *ep, u32 count, u32 &mask, bool &kernel, bool &restart);
+	template <typename Env> static void lb_packet(loop_buffer &lb, Env &env, insn const *ep, u32 count, u32 &mask, bool &kernel, bool &restart);
 	static u32 lb_select(loop_buffer &lb, u32 mask, bool resuming, u8 *exec);
 	static int lb_pm_action(loop_buffer const &lb, insn const &i, u32 mask, bool restart, bool loading, bool resuming);
-	template <typename Env> void lb_end_packet(loop_buffer &lb, Env &env, bool kernel);
-	template <typename Env> void lb_branch_landed(loop_buffer &lb, Env &env);
-	template <typename Env> void sploop_start(loop_buffer &lb, Env &env, insn const &i, u32 address);
-	template <typename Env> void sploop_load(loop_buffer &lb, Env &env, insn const *ep, u32 const *raw, u32 const *hdr, u32 const *pce1, u32 count, u32 mask, u32 pc);
-	template <typename Env> void sploop_end_cycle(loop_buffer &lb, Env &env);
-	template <typename Env> void sploop_stop(loop_buffer &lb, Env &env);
-	template <typename Env> void sploop_reload(loop_buffer &lb, Env &env);
-	template <typename Env> bool sploop_terminate(loop_buffer const &lb, Env &env);
-	template <typename Env> bool sploop_reload_condition(loop_buffer const &lb, Env &env);
-	template <typename Env> void sploop_reload_test(loop_buffer &lb, Env &env);
-	template <typename Env> bool sploop_interruptible(loop_buffer const &lb, Env &env);
+	template <typename Env> static void lb_end_packet(loop_buffer &lb, Env &env, bool kernel);
+	template <typename Env> static void lb_branch_landed(loop_buffer &lb, Env &env);
+	template <typename Env> static void sploop_start(loop_buffer &lb, Env &env, insn const &i, u32 address);
+	template <typename Env> static void sploop_load(loop_buffer &lb, Env &env, insn const *ep, u32 const *raw, u32 const *hdr, u32 const *pce1, u32 count, u32 mask, u32 pc);
+	template <typename Env> static void sploop_end_cycle(loop_buffer &lb, Env &env);
+	template <typename Env> static void sploop_stop(loop_buffer &lb, Env &env);
+	template <typename Env> static void sploop_reload(loop_buffer &lb, Env &env);
+	template <typename Env> static bool sploop_terminate(loop_buffer const &lb, Env &env);
+	template <typename Env> static bool sploop_reload_condition(loop_buffer const &lb, Env &env);
+	template <typename Env> static void sploop_reload_test(loop_buffer &lb, Env &env);
+	template <typename Env> static bool sploop_interruptible(loop_buffer const &lb, Env &env);
 	static constexpr u32 unit_mask(u8 unit);
 	static u32 insn_nops(insn const &i);
 	static void lb_decode(loop_buffer &lb);
@@ -355,11 +357,11 @@ private:
 	void drc_generate_accessors();
 	void drc_accessor(drcuml_block &block, uml::code_label &label, uml::code_handle &handle, u32 bytes, bool write, bool unaligned);
 	void drc_compile_block(u32 pc);
-	bool drc_compilable(ep_cache_entry const &e, drc_compiler const &c) const;
+	static bool drc_compilable(ep_cache_entry const &e, drc_compiler const &c);
 	void drc_boundary(drcuml_block &block, drc_compiler &c, u32 cycle);
 	void drc_commit(drcuml_block &block, drc_compiler &c, u32 cycle);
 	drc_exit *drc_make_exit(drcuml_block &block, drc_compiler &c, u32 boundary, u32 next_pc, u32 nop_cycles, s32 icount_adjust);
-	uml::code_label drc_exit_stub(drc_compiler &c, drc_exit *exit, int code);
+	static uml::code_label drc_exit_stub(drc_compiler &c, drc_exit *exit, int code);
 	void drc_irq_check(drcuml_block &block, drc_compiler &c, u32 pc);
 	void drc_count_cycles(drcuml_block &block, drc_compiler &c, u32 cycles, u32 boundary, u32 next_pc, u32 nop_cycles, s32 icount_adjust);
 	void drc_test_branches(drcuml_block &block, drc_compiler &c, uml::code_label taken);
@@ -377,13 +379,13 @@ private:
 	uml::parameter drc_reg(u32 r) const;
 	uml::parameter drc_src_a(insn const &i) const;
 	uml::parameter drc_src_b(insn const &i) const;
-	void drc_sp_in(drcuml_block &block, uml::parameter dst, uml::parameter src);
-	void drc_sp_out(drcuml_block &block, uml::parameter value);
+	static void drc_sp_in(drcuml_block &block, uml::parameter dst, uml::parameter src);
+	static void drc_sp_out(drcuml_block &block, uml::parameter value);
 	void drc_dp_in(drcuml_block &block, uml::parameter dst, u32 r);
 	void drc_dp_in_late(drcuml_block &block, drc_compiler &c, uml::parameter dst, u32 r, u32 lo_cycles, u32 hi_cycles);
 	void drc_late_read(drcuml_block &block, drc_compiler &c, u32 r, u32 cycles, u32 *dst);
 	void drc_dest_dp(drcuml_block &block, drc_compiler &c, drc_packet &p, u32 r, u32 delay, uml::parameter value);
-	void drc_dp_out(drcuml_block &block, uml::parameter value);
+	static void drc_dp_out(drcuml_block &block, uml::parameter value);
 	void drc_address(drcuml_block &block, drc_compiler &c, insn const &i, u32 shift);
 	void drc_load(drcuml_block &block, drc_compiler &c, drc_packet &p, insn const &i);
 	void drc_store(drcuml_block &block, drc_compiler &c, drc_packet &p, insn const &i);

@@ -34,11 +34,13 @@
 
 #include "emu.h"
 #include "tms320c674x.h"
+
 #include "tms320c674xlb.ipp"
 
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <utility>
 
 #define LOG_SPLOOP (1U << 1)
 #define LOG_INT    (1U << 2)
@@ -65,7 +67,7 @@ struct tms320c674x_device::lb_cpu_env
 {
 	tms320c674x_device &cpu;
 
-	tms320c674x_device &device() { return cpu; }
+	tms320c674x_device &device() { return cpu; } // for LOGMASKED
 	template <typename... Params> void log(Params &&... args) { LOGMASKED(LOG_SPLOOP, std::forward<Params>(args)...); }
 	template <typename... Params> void error(Params &&... args) { cpu.logerror(std::forward<Params>(args)...); }
 	u32 ilc() const { return cpu.m_core->ilc; }
@@ -110,12 +112,9 @@ tms320c674x_device::tms320c674x_device(machine_config const &mconfig, device_typ
 	m_program_config("program", ENDIANNESS_LITTLE, 32, 32, 0, internal_map),
 	m_istp_reset(istp_reset),
 	m_revision(revision),
-	m_core(&m_local_core),
 	m_tsc_start(0),
 	m_tsch(0),
-	m_tsc_running(false),
 	m_int_lines(0),
-	m_enable_drc(false),
 	m_entry(nullptr),
 	m_resume(nullptr),
 	m_nocode(nullptr),
@@ -128,7 +127,6 @@ tms320c674x_device::tms320c674x_device(machine_config const &mconfig, device_typ
 	m_write32(nullptr),
 	m_write32u(nullptr),
 	m_drc_map_changed(false),
-	m_drc_suspended(nullptr),
 	m_drc_next_resume(0),
 	m_store_count(0),
 	m_ep_nops(0),
@@ -163,7 +161,8 @@ std::unique_ptr<util::disasm_interface> tms320c674x_device::create_disassembler(
 
 void tms320c674x_device::device_start()
 {
-	m_enable_drc = allow_drc();
+	// the generated code reads register pairs and memory as little-endian host words
+	m_enable_drc = allow_drc() && (ENDIANNESS_NATIVE == ENDIANNESS_LITTLE);
 	if (m_enable_drc)
 		drc_find_fast_ram();
 
@@ -410,10 +409,12 @@ void tms320c674x_device::take_interrupt(int number, u32 return_pc, bool splx)
 	m_core->nop_cycles = 0;
 	m_core->ifr &= ~(1U << number);
 
-	// an interrupted SPLOOP returns to its execute packet with SPLX set
+	// SPRUFE8B tables 5-3 and 5-4; an interrupted SPLOOP returns to its execute packet with SPLX set
+	// TSR.GIE is held in CSR.GIE and ITSR.GIE in CSR.PGIE, which are the same bits
 	u32 const tsr = (m_core->tsr & ~(1U | (1U << 14))) | BIT(m_core->csr, 0) | (splx ? (1U << 14) : 0);
 	if (number == 1)
 	{
+		// GIE and PGIE are unchanged
 		m_core->nrp = return_pc;
 		m_core->ntsr = tsr;
 		m_core->ier &= ~2U; // NMIE
@@ -421,11 +422,10 @@ void tms320c674x_device::take_interrupt(int number, u32 return_pc, bool splx)
 	else
 	{
 		m_core->irp = return_pc;
-		m_core->itsr = tsr;
-		m_core->csr = (m_core->csr & ~2U) | (BIT(m_core->csr, 0) << 1); // PGIE = GIE
+		m_core->itsr = tsr & ~1U;
+		m_core->csr = (m_core->csr & ~3U) | (BIT(m_core->csr, 0) << 1); // PGIE = GIE, GIE = 0
 	}
-	m_core->csr &= ~1U; // GIE
-	m_core->tsr |= 1U << 9; // INT
+	m_core->tsr = (m_core->tsr & ~0x04caU) | (1U << 9); // SGIE, XEN, CXM and EXC cleared, INT set
 	m_core->irq_poll = 1;
 
 	standard_irq_callback(number, return_pc);
@@ -767,26 +767,15 @@ void tms320c674x_device::step()
 			break;
 		case 4:
 			if (s.unaligned)
-			{
-				for (u32 b = 0; b < 4; b++)
-					m_program.write_byte(s.address + b, u8(s.data >> (b * 8)));
-			}
+				m_program.write_dword_unaligned(s.address, u32(s.data));
 			else
-			{
 				m_program.write_dword(s.address & ~3U, u32(s.data));
-			}
 			break;
 		case 8:
 			if (s.unaligned)
-			{
-				for (u32 b = 0; b < 8; b++)
-					m_program.write_byte(s.address + b, u8(s.data >> (b * 8)));
-			}
+				m_program.write_qword_unaligned(s.address, s.data);
 			else
-			{
-				m_program.write_dword(s.address & ~7U, u32(s.data));
-				m_program.write_dword((s.address & ~7U) + 4, u32(s.data >> 32));
-			}
+				m_program.write_qword(s.address & ~7U, s.data);
 			break;
 		}
 	}
@@ -862,7 +851,7 @@ u32 tms320c674x_device::read_control(u32 crlo, u32 pce1)
 	case 0x17: return m_core->gplyb;
 	case 0x18: return m_core->gfpgfr;
 	case 0x1a: return (m_core->tsr & ~1U) | BIT(m_core->csr, 0);
-	case 0x1b: return m_core->itsr;
+	case 0x1b: return (m_core->itsr & ~1U) | BIT(m_core->csr, 1);
 	case 0x1c: return m_core->ntsr;
 	case 0x1d: return m_core->efr;
 	case 0x1f: return m_core->ierr;
@@ -906,7 +895,10 @@ void tms320c674x_device::write_control(u32 crlo, u32 value)
 		m_core->tsr = (m_core->tsr & ~0x1fU) | (value & 0x1e);
 		m_core->csr = (m_core->csr & ~1U) | (value & 1);
 		break;
-	case 0x1b: m_core->itsr = value; break;
+	case 0x1b:
+		m_core->itsr = value & ~1U;
+		m_core->csr = (m_core->csr & ~2U) | ((value & 1) << 1);
+		break;
 	case 0x1c: m_core->ntsr = value; break;
 	case 0x1d: m_core->efr &= ~value; break; // ECR
 	case 0x1f: m_core->ierr = value; break;
@@ -985,22 +977,9 @@ u64 tms320c674x_device::load(insn const &i, u32 addr)
 	case dasm::OP_LDH: return u32(s32(s16(m_program.read_word(addr & ~1U))));
 	case dasm::OP_LDHU: return m_program.read_word(addr & ~1U);
 	case dasm::OP_LDW: return m_program.read_dword(addr & ~3U);
-	case dasm::OP_LDNW:
-		{
-			u32 v = 0;
-			for (u32 b = 0; b < 4; b++)
-				v |= u32(m_program.read_byte(addr + b)) << (b * 8);
-			return v;
-		}
-	case dasm::OP_LDDW:
-		return m_program.read_dword(addr & ~7U) | (u64(m_program.read_dword((addr & ~7U) + 4)) << 32);
-	case dasm::OP_LDNDW:
-		{
-			u64 v = 0;
-			for (u32 b = 0; b < 8; b++)
-				v |= u64(m_program.read_byte(addr + b)) << (b * 8);
-			return v;
-		}
+	case dasm::OP_LDNW: return m_program.read_dword_unaligned(addr);
+	case dasm::OP_LDDW: return m_program.read_qword(addr & ~7U);
+	case dasm::OP_LDNDW: return m_program.read_qword_unaligned(addr);
 	default:
 		return 0;
 	}
@@ -1220,8 +1199,8 @@ void tms320c674x_device::execute(insn const &i, u32 pce1, u32 next_pc)
 		break;
 	case dasm::OP_B_IRP:
 		branch(m_core->irp);
-		m_core->csr = (m_core->csr & ~1U) | BIT(m_core->itsr, 0);
-		m_core->tsr = m_core->itsr & ~1U;
+		m_core->csr = (m_core->csr & ~1U) | BIT(m_core->csr, 1);
+		m_core->tsr = m_core->itsr;
 		m_core->irq_poll = 1;
 		break;
 	case dasm::OP_B_NRP:
@@ -1541,7 +1520,7 @@ void tms320c674x_device::execute(insn const &i, u32 pce1, u32 next_pc)
 		break;
 	case dasm::OP_BITR:
 		{
-			u32 v = m_core->r[i.b];
+			u32 const v = m_core->r[i.b];
 			u32 r = 0;
 			for (u32 n = 0; n < 32; n++)
 				r |= BIT(v, n) << (31 - n);

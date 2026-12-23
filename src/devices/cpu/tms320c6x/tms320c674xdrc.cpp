@@ -33,6 +33,7 @@
 
 #include "emu.h"
 #include "tms320c674x.h"
+
 #include "tms320c674xlb.ipp"
 
 #include "cpu/drcumlsh.h"
@@ -41,6 +42,8 @@
 #include <bitset>
 #include <map>
 #include <string>
+#include <utility>
+#include <vector>
 
 #define LOG_RAM (1U << 1)
 
@@ -487,11 +490,21 @@ struct tms320c674x_device::drc_funcs
 		cpu.m_core->drc_arg0 = pending ? 1 : 0;
 	}
 
+	static void read_unaligned(tms320c674x_device &cpu)
+	{
+		cpu.m_core->drc_arg1 = cpu.m_program.read_dword_unaligned(cpu.m_core->drc_arg0);
+	}
+
+	static void write_unaligned(tms320c674x_device &cpu)
+	{
+		cpu.m_program.write_dword_unaligned(cpu.m_core->drc_arg0, cpu.m_core->drc_arg1);
+	}
+
 	static void b_irp(tms320c674x_device &cpu)
 	{
 		internal_state &core = *cpu.m_core;
-		core.csr = (core.csr & ~1U) | BIT(core.itsr, 0);
-		core.tsr = core.itsr & ~1U;
+		core.csr = (core.csr & ~1U) | BIT(core.csr, 1);
+		core.tsr = core.itsr;
 		core.irq_poll = 1;
 	}
 
@@ -644,9 +657,6 @@ void tms320c674x_device::drc_find_fast_ram()
 {
 	// RAM and ROM the recompiled code reads and writes directly, before the write tap hides the pointers
 	m_fast_ram.clear();
-	if (ENDIANNESS_NATIVE != ENDIANNESS_LITTLE)
-		return; // the direct accesses address bytes in host order
-
 	address_space &s = space(AS_PROGRAM);
 	std::vector<memory_entry> read_map, write_map;
 	s.dump_maps(read_map, write_map);
@@ -654,11 +664,23 @@ void tms320c674x_device::drc_find_fast_ram()
 	{
 		return ptr && (end_ptr == (reinterpret_cast<u8 *>(ptr) + ((end & ~offs_t(3)) - start)));
 	};
+	auto const fixed = [this] (memory_entry const &e) -> bool
+	{
+		// memory in a view or a bank can be switched out without notice, and taps have to see the accesses
+		if (!e.context.empty() || e.entry->is_passthrough() || e.entry->is_units())
+			return false;
+		std::string const name = e.entry->name();
+		for (auto const &bank : machine().memory().banks())
+		{
+			if (bank.second->name() == name)
+				return false;
+		}
+		return true;
+	};
 	for (memory_entry const &e : read_map)
 	{
-		// memory in a view can be switched out
 		u8 *const r = reinterpret_cast<u8 *>(s.get_read_ptr(e.start));
-		if (!e.context.empty() || !contiguous(r, e.start, s.get_read_ptr(e.end & ~offs_t(3)), e.end))
+		if (!fixed(e) || !contiguous(r, e.start, s.get_read_ptr(e.end & ~offs_t(3)), e.end))
 			continue;
 
 		// one range per 16 MB code region
@@ -671,7 +693,7 @@ void tms320c674x_device::drc_find_fast_ram()
 					write_map.begin(), write_map.end(),
 					[start] (memory_entry const &x) { return (x.start <= start) && (start <= x.end); });
 			bool const writable =
-					(w != write_map.end()) && w->context.empty() && (w->end >= end) &&
+					(w != write_map.end()) && fixed(*w) && (w->end >= end) &&
 					(s.get_write_ptr(start) == base) && contiguous(base, start, s.get_write_ptr(end & ~u32(3)), end);
 			m_fast_ram.push_back(fast_ram{ start, end - start + 1, base, writable, nullptr });
 			a = u64(end) + 1;
@@ -693,7 +715,7 @@ void tms320c674x_device::drc_find_fast_ram()
 
 void tms320c674x_device::drc_generate_accessors()
 {
-	drcuml_block &block(m_drcuml->begin_block(2048));
+	drcuml_block &block(m_drcuml->begin_block(128 + (128 * m_fast_ram.size())));
 	uml::code_label label = 1;
 	drc_accessor(block, label, *m_read8, 1, false, false);
 	drc_accessor(block, label, *m_read16, 2, false, false);
@@ -726,7 +748,7 @@ void tms320c674x_device::drc_accessor(drcuml_block &block, uml::code_label &labe
 		hits.emplace_back(hit, &r);
 	}
 
-	// anything else goes through the memory system, byte by byte if unaligned like the interpreter
+	// anything else goes through the memory system; READ and WRITE align the address, so unaligned words go through the helpers
 	if (!unaligned)
 	{
 		if (write)
@@ -734,24 +756,18 @@ void tms320c674x_device::drc_accessor(drcuml_block &block, uml::code_label &labe
 		else
 			UML_READ(block, I1, I0, size, SPACE_PROGRAM);
 	}
-	else if (write)
-	{
-		for (u32 b = 0; b < 4; b++)
-		{
-			UML_ADD(block, I2, I0, b);
-			UML_SHR(block, I3, I1, b * 8);
-			UML_WRITE(block, I2, I3, SIZE_BYTE, SPACE_PROGRAM);
-		}
-	}
 	else
 	{
-		UML_MOV(block, I1, 0);
-		for (u32 b = 0; b < 4; b++)
+		UML_MOV(block, mem(&m_core->drc_arg0), I0);
+		if (write)
 		{
-			UML_ADD(block, I2, I0, b);
-			UML_READ(block, I3, I2, SIZE_BYTE, SPACE_PROGRAM);
-			UML_SHL(block, I3, I3, b * 8);
-			UML_OR(block, I1, I1, I3);
+			UML_MOV(block, mem(&m_core->drc_arg1), I1);
+			UML_CALLC(block, &drc_funcs::write_unaligned, this);
+		}
+		else
+		{
+			UML_CALLC(block, &drc_funcs::read_unaligned, this);
+			UML_MOV(block, I1, mem(&m_core->drc_arg1));
 		}
 	}
 	UML_RET(block);
@@ -786,7 +802,7 @@ void tms320c674x_device::drc_accessor(drcuml_block &block, uml::code_label &labe
 //  BLOCKS
 //**************************************************************************
 
-bool tms320c674x_device::drc_compilable(ep_cache_entry const &e, drc_compiler const &c) const
+bool tms320c674x_device::drc_compilable(ep_cache_entry const &e, drc_compiler const &c)
 {
 	u32 branches = 0;
 	for (u32 n = 0; n < e.count; n++)
@@ -1799,8 +1815,8 @@ bool tms320c674x_device::drc_lb_node(drcuml_block &block, drc_compiler &c, drc_l
 		}
 	}
 
-	// the instructions, at most about 60 UML instructions each
-	c.estimate += (60 * plan.insns.size()) + (12 * checks.size()) + (6 * values.size());
+	// the instructions
+	c.estimate += (BLOCK_INSN_ESTIMATE * plan.insns.size()) + (12 * checks.size()) + (6 * values.size());
 	drc_packet_list(block, c, plan.insns.data(), plan.pce1.data(), plan.insns.size(), plan.next, s.pc);
 	if (c.full)
 		return false;
