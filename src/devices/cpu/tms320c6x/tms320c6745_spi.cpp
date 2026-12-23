@@ -29,20 +29,7 @@ tms320c6745_spi_device::tms320c6745_spi_device(machine_config const &mconfig, ch
 	device_t(mconfig, TMS320C6745_SPI, tag, owner, clock),
 	m_transfer_cb(*this),
 	m_scs0_cb(*this),
-	m_irq_cb(*this),
-	m_gcr0(0),
-	m_gcr1(0),
-	m_int0(0),
-	m_lvl(0),
-	m_flg(0),
-	m_pc{},
-	m_dat1(0),
-	m_buf(0),
-	m_delay(0),
-	m_def(0),
-	m_fmt{},
-	m_scs0(1),
-	m_irq(0)
+	m_irq_cb(*this)
 {
 }
 
@@ -61,6 +48,8 @@ void tms320c6745_spi_device::device_start()
 	save_item(NAME(m_pc));
 	save_item(NAME(m_dat1));
 	save_item(NAME(m_buf));
+	save_item(NAME(m_rxbuf));
+	save_item(NAME(m_rxbuf_full));
 	save_item(NAME(m_delay));
 	save_item(NAME(m_def));
 	save_item(NAME(m_fmt));
@@ -78,10 +67,13 @@ void tms320c6745_spi_device::device_reset()
 	std::fill(std::begin(m_pc), std::end(m_pc), 0);
 	m_dat1 = 0;
 	m_buf = 0x8000'0000; // RXEMPTY
+	m_rxbuf = 0;
+	m_rxbuf_full = false;
 	m_delay = 0;
 	m_def = 0xff;
 	std::fill(std::begin(m_fmt), std::end(m_fmt), 0);
-	set_scs0(1);
+	m_scs0 = 1;
+	m_scs0_cb(1);
 	m_irq = 0;
 	m_irq_cb(0);
 }
@@ -96,12 +88,10 @@ void tms320c6745_spi_device::map(address_map &map)
 				if (!m_gcr0)
 					device_reset();
 			}));
-	map(0x04, 0x07).lrw32(NAME([this] () -> u32 { return m_gcr1; }), NAME([this] (u32 data) { gcr1_w(data); }));
+	map(0x04, 0x07).lr32(NAME([this] () -> u32 { return m_gcr1; })).w(FUNC(tms320c6745_spi_device::gcr1_w));
 	map(0x08, 0x0b).lrw32(NAME([this] () -> u32 { return m_int0; }), NAME([this] (u32 data) { m_int0 = data; update_irq(); }));
 	map(0x0c, 0x0f).lrw32(NAME([this] () -> u32 { return m_lvl; }), NAME([this] (u32 data) { m_lvl = data; }));
-	map(0x10, 0x13).lrw32(
-			NAME([this] () -> u32 { return m_flg; }),
-			NAME([this] (u32 data) { m_flg &= ~(data & 0x0000'015f); update_irq(); }));
+	map(0x10, 0x13).lr32(NAME([this] () -> u32 { return m_flg; })).w(FUNC(tms320c6745_spi_device::flg_w));
 	map(0x14, 0x23).lrw32(
 			NAME([this] (offs_t offset) -> u32 { return m_pc[offset]; }),
 			NAME([this] (offs_t offset, u32 data) { m_pc[offset] = data; update_gpio(); })); // SPIPC0-SPIPC3
@@ -111,7 +101,7 @@ void tms320c6745_spi_device::map(address_map &map)
 	map(0x28, 0x2b).lrw32(
 			NAME([this] () -> u32 { return m_pc[3]; }),
 			NAME([this] (u32 data) { m_pc[3] &= ~data; update_gpio(); })); // SPIPC5: clear DOUT bits
-	map(0x38, 0x3b).w(FUNC(tms320c6745_spi_device::dat0_w)).umask32(0x0000'ffff);
+	map(0x38, 0x3b).umask32(0x0000'ffff).w(FUNC(tms320c6745_spi_device::dat0_w));
 	map(0x3c, 0x3f).lr32(NAME([this] () -> u32 { return m_dat1; })).w(FUNC(tms320c6745_spi_device::dat1_w));
 	map(0x40, 0x43).r(FUNC(tms320c6745_spi_device::buf_r));
 	map(0x44, 0x47).lr32(NAME([this] () -> u32 { return m_buf & 0xffff; })); // SPIEMU
@@ -194,10 +184,49 @@ void tms320c6745_spi_device::transfer(u16 data)
 
 	release_scs0();
 
-	if (!BIT(m_buf, 31))
-		m_buf |= 1U << 30; // RXOVR
-	m_buf = (m_buf & 0x4000'0000) | (in & 0xffff);
-	m_flg |= (1U << 8) | (1U << 9); // RXINTFLG, TXINTFLG
+	m_flg |= 1U << 9; // TXINTFLG
+	receive(in);
+	update_irq();
+}
+
+void tms320c6745_spi_device::receive(u16 data)
+{
+	if (BIT(m_buf, 31))
+	{
+		// SPIBUF is empty: RXEMPTY clears and RXINTFLG sets
+		m_buf = (m_buf & 0x4000'0000) | data;
+		m_flg |= 1U << 8;
+	}
+	else
+	{
+		// otherwise RXBUF takes it, overrunning if it is full too (RXOVR, OVRNINTFLG)
+		if (m_rxbuf_full)
+		{
+			m_buf |= 1U << 30;
+			m_flg |= 1U << 6;
+		}
+		m_rxbuf = data;
+		m_rxbuf_full = true;
+	}
+}
+
+void tms320c6745_spi_device::flg_w(u32 data)
+{
+	// write 1 to clear; clearing OVRNINTFLG also clears RXOVR
+	m_flg &= ~(data & 0x0000'015f);
+	if (BIT(data, 6))
+		m_buf &= ~(1U << 30);
+
+	// clearing RXINTFLG drops the received word, and RXBUF moves up
+	if (BIT(data, 8))
+	{
+		m_buf |= 1U << 31;
+		if (m_rxbuf_full)
+		{
+			m_rxbuf_full = false;
+			receive(m_rxbuf);
+		}
+	}
 	update_irq();
 }
 
@@ -206,8 +235,14 @@ u32 tms320c6745_spi_device::buf_r()
 	u32 const value = m_buf;
 	if (!machine().side_effects_disabled())
 	{
-		m_buf = (m_buf & 0xffff) | 0x8000'0000; // RXEMPTY, clears RXOVR
+		// reading sets RXEMPTY and clears RXINTFLG, then RXBUF moves up; RXOVR stays
+		m_buf |= 1U << 31;
 		m_flg &= ~(1U << 8);
+		if (m_rxbuf_full)
+		{
+			m_rxbuf_full = false;
+			receive(m_rxbuf);
+		}
 		update_irq();
 	}
 	return value;

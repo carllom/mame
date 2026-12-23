@@ -11,11 +11,11 @@
     sends the shift register (XRSR) of every transmit serializer through
     the format unit to the axr_w callbacks, reloads it from XBUF and asks
     for the next word with XDATA and AXEVT, so a word goes out two slots
-    after it is written. Each
-    active receive slot that ends reads the axr_r callbacks through the
-    format unit into RBUF and raises RDATA and AREVT. The buffers can be
-    serviced through the configuration bus (XBUFn, RBUFn) or the data
-    port, which goes through the serializers in ascending order.
+    after it is written. Each active receive slot that ends reads the
+    axr_r callbacks through the format unit into RBUF and raises RDATA and
+    AREVT. The buffers can be serviced through the configuration bus
+    (XBUFn, RBUFn) or the data port, which goes through the serializers in
+    ascending order.
 
     Releasing the transmit serializers from reset (XSRCLR) empties their
     buffers and raises AXEVT at once, and releasing the state machine
@@ -111,17 +111,7 @@ tms320c6745_mcasp_device::tms320c6745_mcasp_device(machine_config const &mconfig
 	m_axevt_cb(*this),
 	m_arevt_cb(*this),
 	m_axr_w_cb(*this),
-	m_axr_r_cb(*this, 0),
-	m_slot_timer(nullptr),
-	m_reg{},
-	m_xbuf{},
-	m_xrsr{},
-	m_rbuf{},
-	m_xbuf_empty(0),
-	m_rbuf_full(0),
-	m_slot(0),
-	m_rx_slot(-1),
-	m_running(false)
+	m_axr_r_cb(*this, 0)
 {
 }
 

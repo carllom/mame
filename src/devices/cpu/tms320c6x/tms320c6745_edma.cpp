@@ -56,12 +56,7 @@ tms320c6745_edma_device::tms320c6745_edma_device(machine_config const &mconfig, 
 	m_space(*this, finder_base::DUMMY_TAG, -1),
 	m_region_irq_cb(*this),
 	m_error_irq_cb(*this),
-	m_er(0), m_esr(0), m_eer(0), m_cer(0), m_ser(0), m_ier(0), m_ipr(0), m_emr(0),
-	m_qer(0), m_qeer(0), m_qemr(0), m_ccerr(0),
-	m_drae{}, m_qrae{}, m_qchmap{}, m_dmaqnum{},
-	m_qdmaqnum(0), m_quepri(0), m_irq_state(0),
-	m_param{},
-	m_busy(false)
+	m_param{}
 {
 }
 
@@ -159,7 +154,7 @@ void tms320c6745_edma_device::drae_w(offs_t offset, u32 data)
 	if (!BIT(offset, 0))
 	{
 		m_drae[offset >> 1] = data;
-		update_interrupts(false);
+		update_interrupts(0);
 	}
 }
 
@@ -175,6 +170,13 @@ void tms320c6745_edma_device::region_w(offs_t offset, u32 data)
 {
 	u32 const region = offset / (0x200 / 4);
 	u32 const reg = offset % (0x200 / 4);
+	if (reg == IEVAL)
+	{
+		// not subject to DRAE: pulses this region's interrupt again if it has enabled completions pending
+		if (BIT(data, 0))
+			update_interrupts(1U << region);
+		return;
+	}
 	bool const qdma = (reg >= QER) && (reg <= QSECR);
 	channel_w(reg, data, qdma ? m_qrae[region] : m_drae[region]);
 }
@@ -206,13 +208,10 @@ void tms320c6745_edma_device::channel_w(offs_t offset, u32 data, u32 mask)
 	case EECR: m_eer &= ~data; break;
 	case EESR: m_eer |= data; process_events(); break;
 	case SECR: m_ser &= ~data; break;
-	case IECR: m_ier &= ~data; update_interrupts(false); break;
-	case IESR: m_ier |= data; update_interrupts(false); break;
-	case ICR: m_ipr &= ~data; update_interrupts(false); break;
-	case IEVAL:
-		if (BIT(data, 0))
-			update_interrupts(true);
-		break;
+	case IECR: m_ier &= ~data; update_interrupts(0); break;
+	case IESR: m_ier |= data; update_interrupts(0); break;
+	case ICR: m_ipr &= ~data; update_interrupts(0); break;
+	case IEVAL: break; // pulses the global completion interrupt, which isn't emulated
 	case QEECR: m_qeer &= ~data; break;
 	case QEESR: m_qeer |= data; break;
 	default: break;
@@ -246,8 +245,7 @@ void tms320c6745_edma_device::event(u32 channel)
 		return;
 	if (BIT(m_er, channel))
 	{
-		m_emr |= 1U << channel; // missed event
-		error_interrupt();
+		set_error(m_emr, channel); // missed event
 		return;
 	}
 	m_er |= 1U << channel;
@@ -336,11 +334,7 @@ void tms320c6745_edma_device::trigger(u32 set, bool qdma, u32 channel)
 		LOGMASKED(LOG_XFER, "%s %u: %s set %u\n", qdma ? "QDMA" : "DMA", channel, (acnt || bcnt || ccnt) ? "dummy" : "null", set);
 		if (!acnt && !bcnt && !ccnt)
 		{
-			if (qdma)
-				m_qemr |= 1U << channel;
-			else
-				m_emr |= 1U << channel;
-			error_interrupt();
+			set_error(qdma ? m_qemr : m_emr, channel);
 		}
 	}
 	else if (!ab_sync)
@@ -419,10 +413,19 @@ void tms320c6745_edma_device::completion(u32 tcc, bool interrupt, bool chain)
 	if (interrupt)
 	{
 		m_ipr |= 1U << tcc;
-		update_interrupts(false);
+		update_interrupts(0);
 	}
 	if (chain)
 		m_cer |= 1U << tcc; // chained event
+}
+
+void tms320c6745_edma_device::set_error(u32 &reg, u32 bit)
+{
+	// the error interrupt only pulses when the first error bit sets; EEVAL pulses it again
+	bool const first = !m_emr && !m_qemr && !m_ccerr;
+	reg |= 1U << bit;
+	if (first)
+		error_interrupt();
 }
 
 void tms320c6745_edma_device::error_interrupt()
@@ -431,13 +434,13 @@ void tms320c6745_edma_device::error_interrupt()
 	m_error_irq_cb(0);
 }
 
-void tms320c6745_edma_device::update_interrupts(bool force)
+void tms320c6745_edma_device::update_interrupts(u32 eval)
 {
-	// each region interrupt is the OR of its enabled, pending completion codes
+	// each region interrupt pulses when its enabled, pending completion codes become non-zero, or on its IEVAL
 	for (u32 r = 0; r < 4; r++)
 	{
 		bool const active = (m_ipr & m_ier & m_drae[r]) != 0;
-		if (active && (!BIT(m_irq_state, r) || force))
+		if (active && (!BIT(m_irq_state, r) || BIT(eval, r)))
 		{
 			m_region_irq_cb[r](1);
 			m_region_irq_cb[r](0);

@@ -57,10 +57,7 @@ tms320c6745_i2c_device::tms320c6745_i2c_device(machine_config const &mconfig, ch
 	m_write_cb(*this),
 	m_read_cb(*this),
 	m_stop_cb(*this),
-	m_irq_cb(*this),
-	m_reg{},
-	m_dxr_full(false),
-	m_irq(0)
+	m_irq_cb(*this)
 {
 }
 
@@ -75,6 +72,7 @@ void tms320c6745_i2c_device::device_resolve_objects()
 void tms320c6745_i2c_device::device_start()
 {
 	save_item(NAME(m_reg));
+	save_item(NAME(m_count));
 	save_item(NAME(m_dxr_full));
 	save_item(NAME(m_irq));
 }
@@ -83,6 +81,7 @@ void tms320c6745_i2c_device::device_reset()
 {
 	std::fill(std::begin(m_reg), std::end(m_reg), 0);
 	m_reg[ICSTR] = (1U << 10) | ICXRDY; // XSMT
+	load_count();
 	m_dxr_full = false;
 	m_irq = 0;
 	m_irq_cb(0);
@@ -95,7 +94,7 @@ void tms320c6745_i2c_device::map(address_map &map)
 	map(0x08, 0x0b).r(FUNC(tms320c6745_i2c_device::reg_r<ICSTR>)).w(FUNC(tms320c6745_i2c_device::str_w));
 	map(0x0c, 0x0f).rw(FUNC(tms320c6745_i2c_device::reg_r<ICCLKL>), FUNC(tms320c6745_i2c_device::reg_w<ICCLKL>));
 	map(0x10, 0x13).rw(FUNC(tms320c6745_i2c_device::reg_r<ICCLKH>), FUNC(tms320c6745_i2c_device::reg_w<ICCLKH>));
-	map(0x14, 0x17).rw(FUNC(tms320c6745_i2c_device::reg_r<ICCNT>), FUNC(tms320c6745_i2c_device::reg_w<ICCNT>));
+	map(0x14, 0x17).r(FUNC(tms320c6745_i2c_device::reg_r<ICCNT>)).w(FUNC(tms320c6745_i2c_device::cnt_w));
 	map(0x18, 0x1b).r(FUNC(tms320c6745_i2c_device::drr_r));
 	map(0x1c, 0x1f).rw(FUNC(tms320c6745_i2c_device::reg_r<ICSAR>), FUNC(tms320c6745_i2c_device::reg_w<ICSAR>));
 	map(0x20, 0x23).r(FUNC(tms320c6745_i2c_device::reg_r<ICDXR>)).w(FUNC(tms320c6745_i2c_device::dxr_w));
@@ -123,6 +122,26 @@ void tms320c6745_i2c_device::imr_w(u32 data)
 {
 	m_reg[ICIMR] = data & 0x7f;
 	update_irq();
+}
+
+void tms320c6745_i2c_device::cnt_w(u32 data)
+{
+	m_reg[ICCNT] = data & 0xffff;
+	load_count();
+}
+
+void tms320c6745_i2c_device::load_count()
+{
+	// ICCNT keeps its value; 0 means 65536
+	m_count = m_reg[ICCNT] ? m_reg[ICCNT] : 0x10000;
+}
+
+bool tms320c6745_i2c_device::count_done()
+{
+	// one data word transferred; true when the count runs out
+	if (m_count)
+		m_count--;
+	return !m_count;
 }
 
 void tms320c6745_i2c_device::str_w(u32 data)
@@ -183,6 +202,7 @@ void tms320c6745_i2c_device::mdr_w(u32 data)
 		bool const read = !(data & TRX);
 		m_reg[ICMDR] &= ~STT;
 		m_reg[ICSTR] = (m_reg[ICSTR] & ~(NACK | ARDY | SCD | ICRRDY)) | BB;
+		load_count();
 
 		bool const ack = !m_start_cb.isnull() && m_start_cb(m_reg[ICSAR] & 0x7f, read);
 		if (!ack)
@@ -203,7 +223,7 @@ void tms320c6745_i2c_device::mdr_w(u32 data)
 		}
 		update_irq();
 	}
-	else if ((data & STP) && (m_reg[ICSTR] & BB) && !(m_reg[ICCNT] & 0xffff))
+	else if ((data & STP) && (m_reg[ICSTR] & BB) && !m_count)
 	{
 		stop();
 		update_irq();
@@ -234,14 +254,7 @@ void tms320c6745_i2c_device::transmit()
 		return;
 	}
 
-	bool done = false;
-	if (!(m_reg[ICMDR] & RM))
-	{
-		u32 const count = m_reg[ICCNT] & 0xffff;
-		m_reg[ICCNT] = (count ? count : 0x10000) - 1;
-		done = !m_reg[ICCNT];
-	}
-	if (done)
+	if (!(m_reg[ICMDR] & RM) && count_done())
 	{
 		if (m_reg[ICMDR] & STP)
 			stop();
@@ -254,17 +267,12 @@ void tms320c6745_i2c_device::receive()
 {
 	m_reg[ICDRR] = m_read_cb.isnull() ? 0xff : m_read_cb();
 	m_reg[ICSTR] |= ICRRDY;
-	if (!(m_reg[ICMDR] & RM))
+	if (!(m_reg[ICMDR] & RM) && count_done())
 	{
-		u32 const count = m_reg[ICCNT] & 0xffff;
-		m_reg[ICCNT] = (count ? count : 0x10000) - 1;
-		if (!m_reg[ICCNT])
-		{
-			if (m_reg[ICMDR] & STP)
-				stop();
-			else
-				m_reg[ICSTR] |= ARDY;
-		}
+		if (m_reg[ICMDR] & STP)
+			stop();
+		else
+			m_reg[ICSTR] |= ARDY;
 	}
 }
 
@@ -275,7 +283,7 @@ u32 tms320c6745_i2c_device::drr_r()
 	{
 		m_reg[ICSTR] &= ~ICRRDY;
 		// keep receiving while the count lasts
-		if ((m_reg[ICSTR] & BB) && !(m_reg[ICMDR] & TRX) && ((m_reg[ICMDR] & RM) || (m_reg[ICCNT] & 0xffff)))
+		if ((m_reg[ICSTR] & BB) && !(m_reg[ICMDR] & TRX) && ((m_reg[ICMDR] & RM) || m_count))
 			receive();
 		update_irq();
 	}

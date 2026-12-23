@@ -25,10 +25,7 @@ DEFINE_DEVICE_TYPE(TMS320C6745_PSC, tms320c6745_psc_device, "tms320c6745_psc", "
 
 
 tms320c6745_psc_device::tms320c6745_psc_device(machine_config const &mconfig, char const *tag, device_t *owner, u32 clock) :
-	device_t(mconfig, TMS320C6745_PSC, tag, owner, clock),
-	m_pdctl{},
-	m_mdctl{},
-	m_state{}
+	device_t(mconfig, TMS320C6745_PSC, tag, owner, clock)
 {
 }
 

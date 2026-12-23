@@ -44,6 +44,7 @@ private:
 	attotime m_start[2];    // when the counter was last loaded
 	u64 m_base[2];          // counter value at start
 	bool m_running[2];
+	bool m_done[2];         // a one-shot count reached the period
 	u32 m_prd[2];
 	u32 m_rel[2];
 	u32 m_tim[2];

@@ -50,7 +50,6 @@ private:
 	void internal_map(address_map &map) ATTR_COLD;
 	void intc_map(address_map &map) ATTR_COLD;
 
-	void syscfg_w(offs_t offset, u32 data, u32 mem_mask);
 
 	// interrupt controller; system events 4-127 come from the peripherals
 	template <u32 N> void event_w(int state)
@@ -59,6 +58,7 @@ private:
 			event(N);
 	}
 	void event(u32 n);
+	void route(u32 n);
 	void update_combined();
 	void evtset_w(offs_t offset, u32 data);
 	void evtclr_w(offs_t offset, u32 data);

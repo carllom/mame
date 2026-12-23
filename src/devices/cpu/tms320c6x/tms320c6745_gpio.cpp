@@ -28,13 +28,7 @@ tms320c6745_gpio_device::tms320c6745_gpio_device(machine_config const &mconfig, 
 	device_t(mconfig, TMS320C6745_GPIO, tag, owner, clock),
 	m_out_cb(*this),
 	m_irq_cb(*this),
-	m_binten(0),
-	m_in{ 0xffff, 0xffff, 0xffff, 0xffff, 0xffff, 0xffff, 0xffff, 0xffff },
-	m_dir{},
-	m_out{},
-	m_ris{},
-	m_fal{},
-	m_intstat{}
+	m_in{ 0xffff, 0xffff, 0xffff, 0xffff, 0xffff, 0xffff, 0xffff, 0xffff }
 {
 }
 

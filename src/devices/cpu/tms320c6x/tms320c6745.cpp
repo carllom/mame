@@ -65,12 +65,7 @@ tms320c6745_device::tms320c6745_device(machine_config const &mconfig, char const
 	m_i2c(*this, "i2c%u", 0U),
 	m_mcasp(*this, "mcasp%u", 0U),
 	m_edma(*this, "edma"),
-	m_boot_pins(0),
-	m_syscfg{},
-	m_evtflag{},
-	m_evtmask{},
-	m_intmux{},
-	m_combined(0)
+	m_boot_pins(0)
 {
 }
 
@@ -112,10 +107,10 @@ void tms320c6745_device::device_add_mconfig(machine_config &config)
 	m_edma->region_irq<1>().set(FUNC(tms320c6745_device::event_w<8>));
 	m_edma->error_irq().set(FUNC(tms320c6745_device::event_w<56>));
 
-	TMS320C6745_MCASP(config, m_mcasp[0]);
+	TMS320C6745_MCASP(config, m_mcasp[0], 0);
 	m_mcasp[0]->arevt().set(m_edma, FUNC(tms320c6745_edma_device::event_w<0>));
 	m_mcasp[0]->axevt().set(m_edma, FUNC(tms320c6745_edma_device::event_w<1>));
-	TMS320C6745_MCASP(config, m_mcasp[1]);
+	TMS320C6745_MCASP(config, m_mcasp[1], 0);
 	m_mcasp[1]->arevt().set(m_edma, FUNC(tms320c6745_edma_device::event_w<2>));
 	m_mcasp[1]->axevt().set(m_edma, FUNC(tms320c6745_edma_device::event_w<3>));
 }
@@ -160,19 +155,22 @@ void tms320c6745_device::device_reset()
 
 void tms320c6745_device::event(u32 n)
 {
-	if (n >= 128)
+	// events 0-3 are the combiner outputs, which have no flags
+	if ((n < 4) || (n >= 128))
 		return;
 	m_evtflag[n >> 5] |= 1U << (n & 31);
+	route(n);
+	update_combined();
+}
 
+void tms320c6745_device::route(u32 n)
+{
 	// the interrupt selector routes one event to each of INT4-INT15
 	for (u32 line = 4; line < 16; line++)
 	{
 		if (BIT(m_intmux[(line - 4) >> 2], ((line - 4) & 3) * 8, 7) == n)
 			interrupt_pulse(line);
 	}
-
-	if (n >= 4)
-		update_combined();
 }
 
 void tms320c6745_device::update_combined()
@@ -180,31 +178,16 @@ void tms320c6745_device::update_combined()
 	// each event combiner ORs the unmasked flags of one group of 32 events
 	for (u32 g = 0; g < 4; g++)
 	{
-		u32 const flags = m_evtflag[g] & ~m_evtmask[g] & (g ? 0xffff'ffff : 0xffff'fff0);
-		bool const active = flags != 0;
+		bool const active = (m_evtflag[g] & ~m_evtmask[g]) != 0;
 		if (active && !BIT(m_combined, g))
 		{
 			m_combined |= 1 << g;
-			event(g);
+			route(g);
 		}
 		else if (!active)
 		{
 			m_combined &= ~(1 << g);
 		}
-	}
-}
-
-void tms320c6745_device::syscfg_w(offs_t offset, u32 data, u32 mem_mask)
-{
-	switch (offset)
-	{
-	case 0x000 / 4: // REVID
-	case 0x018 / 4: // DEVIDR0
-	case 0x020 / 4: // BOOTCFG
-		break;
-	default:
-		COMBINE_DATA(&m_syscfg[offset]);
-		break;
 	}
 }
 
@@ -230,7 +213,7 @@ void tms320c6745_device::intc_map(address_map &map)
 	map(0x040, 0x04f).w(FUNC(tms320c6745_device::evtclr_w));
 	map(0x080, 0x08f).lrw32(
 			NAME([this] (offs_t offset) -> u32 { return m_evtmask[offset]; }),
-			NAME([this] (offs_t offset, u32 data) { m_evtmask[offset] = data; update_combined(); }));
+			NAME([this] (offs_t offset, u32 data) { m_evtmask[offset] = offset ? data : (data & ~0xfU); update_combined(); }));
 	map(0x0a0, 0x0af).lr32(NAME([this] (offs_t offset) -> u32 { return m_evtflag[offset] & ~m_evtmask[offset]; }));
 	map(0x104, 0x10f).lrw32(
 			NAME([this] (offs_t offset) -> u32 { return m_intmux[offset]; }),
@@ -264,7 +247,13 @@ void tms320c6745_device::internal_map(address_map &map)
 	map(0x01c1'0000, 0x01c1'0fff).m(m_psc[0], FUNC(tms320c6745_psc_device::map));
 	// undocumented security block: the ROM boot loader takes unsigned AIS images only when bits 2:0 read 3
 	map(0x01c1'3010, 0x01c1'3013).lr32(NAME([] () -> u32 { return 3; }));
-	map(0x01c1'4000, 0x01c1'4fff).lr32(NAME([this] (offs_t offset) -> u32 { return m_syscfg[offset]; })).w(FUNC(tms320c6745_device::syscfg_w)); // SYSCFG, storage only
+	// SYSCFG, storage only
+	map(0x01c1'4000, 0x01c1'4fff).lrw32(
+			NAME([this] (offs_t offset) -> u32 { return m_syscfg[offset]; }),
+			NAME([this] (offs_t offset, u32 data, u32 mem_mask) { COMBINE_DATA(&m_syscfg[offset]); }));
+	map(0x01c1'4000, 0x01c1'4003).nopw(); // REVID
+	map(0x01c1'4018, 0x01c1'401b).nopw(); // DEVIDR0
+	map(0x01c1'4020, 0x01c1'4023).nopw(); // BOOTCFG
 	map(0x01c2'0000, 0x01c2'0fff).m(m_timer[0], FUNC(tms320c6745_timer_device::map));
 	map(0x01c2'1000, 0x01c2'1fff).m(m_timer[1], FUNC(tms320c6745_timer_device::map));
 	map(0x01c2'2000, 0x01c2'2fff).m(m_i2c[0], FUNC(tms320c6745_i2c_device::map));

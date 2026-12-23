@@ -29,17 +29,7 @@ DEFINE_DEVICE_TYPE(TMS320C6745_TIMER, tms320c6745_timer_device, "tms320c6745_tim
 tms320c6745_timer_device::tms320c6745_timer_device(machine_config const &mconfig, char const *tag, device_t *owner, u32 clock) :
 	device_t(mconfig, TMS320C6745_TIMER, tag, owner, clock),
 	m_tint12_cb(*this),
-	m_tint34_cb(*this),
-	m_timer{},
-	m_base{},
-	m_running{},
-	m_prd{},
-	m_rel{},
-	m_tim{},
-	m_tcr(0),
-	m_tgcr(0),
-	m_emumgt(0),
-	m_intctlstat(0)
+	m_tint34_cb(*this)
 {
 }
 
@@ -50,6 +40,7 @@ void tms320c6745_timer_device::device_start()
 	save_item(NAME(m_start));
 	save_item(NAME(m_base));
 	save_item(NAME(m_running));
+	save_item(NAME(m_done));
 	save_item(NAME(m_prd));
 	save_item(NAME(m_rel));
 	save_item(NAME(m_tim));
@@ -65,6 +56,7 @@ void tms320c6745_timer_device::device_reset()
 	{
 		m_timer[n]->adjust(attotime::never);
 		m_running[n] = false;
+		m_done[n] = false;
 		m_base[n] = 0;
 	}
 	std::fill(std::begin(m_prd), std::end(m_prd), 0);
@@ -121,7 +113,7 @@ u64 tms320c6745_timer_device::count(u32 n) const
 void tms320c6745_timer_device::update(u32 n)
 {
 	bool const in_reset = combined() ? ((m_tgcr & 3) != 3) : !BIT(m_tgcr, n);
-	bool const run = !in_reset && enamode(n);
+	bool const run = !in_reset && enamode(n) && !m_done[n];
 
 	if (m_running[n])
 	{
@@ -141,6 +133,7 @@ void tms320c6745_timer_device::update(u32 n)
 		m_tim[n] = 0;
 		if (combined())
 			m_tim[0] = m_tim[1] = 0;
+		m_done[n] = false;
 	}
 
 	m_running[n] = run;
@@ -161,8 +154,8 @@ TIMER_CALLBACK_MEMBER(tms320c6745_timer_device::period_expired)
 {
 	u32 const n = param;
 
-	// the counter resets to 0 and the period interrupt fires, unless the
-	// extended features are on (PLUSEN) and it isn't enabled (PRDINTENn)
+	// the period interrupt fires, unless the extended features are on
+	// (PLUSEN) and it isn't enabled (PRDINTENn)
 	m_intctlstat |= n ? 0x0002'0000 : 0x0000'0002;
 	if (!BIT(m_tgcr, 4) || BIT(m_intctlstat, n ? 16 : 0))
 	{
@@ -172,22 +165,25 @@ TIMER_CALLBACK_MEMBER(tms320c6745_timer_device::period_expired)
 	}
 
 	m_running[n] = false;
+	if (enamode(n) == 1)
+	{
+		// one shot: the counter stops at the period
+		m_tim[n] = m_prd[n];
+		if (combined())
+			m_tim[1] = m_prd[1];
+		m_done[n] = true;
+		return;
+	}
+
+	// continuous: the counter resets to 0, and reloads the period in mode 3
 	m_tim[n] = 0;
 	if (combined())
 		m_tim[0] = m_tim[1] = 0;
-
-	switch (enamode(n))
+	if (enamode(n) == 3)
 	{
-	case 1: // one shot
-		m_tcr &= ~(3U << (n ? 22 : 6));
-		break;
-	case 3: // continuous with reload
 		m_prd[n] = m_rel[n];
 		if (combined())
 			m_prd[1] = m_rel[1];
-		break;
-	default:
-		break;
 	}
 	update(n);
 }
@@ -201,34 +197,38 @@ u32 tms320c6745_timer_device::tim_r(offs_t offset)
 
 void tms320c6745_timer_device::tim_w(offs_t offset, u32 data, u32 mem_mask)
 {
+	// protected while the timer runs
 	u32 const n = combined() ? 0 : offset;
 	if (m_running[n])
-	{
-		u64 const c = count(n);
-		if (combined())
-		{
-			m_tim[0] = u32(c);
-			m_tim[1] = u32(c >> 32);
-		}
-		else
-		{
-			m_tim[n] = u32(c);
-		}
-		m_running[n] = false;
-	}
+		return;
 	COMBINE_DATA(&m_tim[offset]);
 	update(n);
 }
 
 void tms320c6745_timer_device::prd_w(offs_t offset, u32 data, u32 mem_mask)
 {
+	// protected while the timer runs
+	u32 const n = combined() ? 0 : offset;
+	if (m_running[n])
+		return;
 	COMBINE_DATA(&m_prd[offset]);
-	update(combined() ? 0 : offset);
+	update(n);
 }
 
 void tms320c6745_timer_device::tcr_w(offs_t offset, u32 data, u32 mem_mask)
 {
+	// only ENAMODE12 and ENAMODE34 can change while the timer runs
+	u32 const old = m_tcr;
 	COMBINE_DATA(&m_tcr);
+	if (m_running[0] || m_running[1])
+		m_tcr = (old & ~0x00c0'00c0) | (m_tcr & 0x00c0'00c0);
+
+	// a new mode restarts a finished one-shot count
+	for (u32 h = 0; h < 2; h++)
+	{
+		if (enamode(h) != BIT(old, h ? 22 : 6, 2))
+			m_done[h] = false;
+	}
 	update(0);
 	if (!combined())
 		update(1);
@@ -236,7 +236,11 @@ void tms320c6745_timer_device::tcr_w(offs_t offset, u32 data, u32 mem_mask)
 
 void tms320c6745_timer_device::tgcr_w(offs_t offset, u32 data, u32 mem_mask)
 {
+	// only the reset bits can change while the timer runs
+	u32 const old = m_tgcr;
 	COMBINE_DATA(&m_tgcr);
+	if (m_running[0] || m_running[1])
+		m_tgcr = (old & ~0x0000'0003) | (m_tgcr & 0x0000'0003);
 	if (BIT(m_tgcr, 2, 2) == 3)
 		logerror("dual 32-bit chained mode not supported\n");
 	update(0);

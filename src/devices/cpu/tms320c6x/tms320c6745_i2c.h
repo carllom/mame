@@ -34,6 +34,9 @@ private:
 	template <u32 Reg> u32 reg_r();
 	template <u32 Reg> void reg_w(u32 data);
 	void imr_w(u32 data);
+	void cnt_w(u32 data);
+	void load_count();
+	bool count_done();
 	void str_w(u32 data);
 	void mdr_w(u32 data);
 	void dxr_w(u32 data);
@@ -51,6 +54,7 @@ private:
 	devcb_write_line m_irq_cb;
 
 	u32 m_reg[16];
+	u32 m_count;        // internal data counter, loaded from ICCNT
 	bool m_dxr_full;
 	u8 m_irq;
 };

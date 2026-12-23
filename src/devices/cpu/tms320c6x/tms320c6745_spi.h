@@ -31,8 +31,10 @@ private:
 	void update_gpio();
 	void transfer(u16 data);
 	void release_scs0();
+	void receive(u16 data);
 	void update_irq();
 
+	void flg_w(u32 data);
 	u32 buf_r();
 	void dat0_w(u16 data);
 	void dat1_w(offs_t offset, u32 data, u32 mem_mask);
@@ -48,7 +50,9 @@ private:
 	u32 m_flg;
 	u32 m_pc[4]; // SPIPC0-SPIPC3
 	u32 m_dat1;
-	u32 m_buf;
+	u32 m_buf;          // SPIBUF: RXEMPTY, RXOVR and the oldest received word
+	u16 m_rxbuf;        // the word behind it
+	bool m_rxbuf_full;
 	u32 m_delay;
 	u32 m_def;
 	u32 m_fmt[4];

@@ -11,7 +11,7 @@ public:
 	static constexpr u32 SERIALIZERS = 16;
 
 	// the device clock is the external AHCLKX/AHCLKR input
-	tms320c6745_mcasp_device(machine_config const &mconfig, char const *tag, device_t *owner, u32 clock = 0);
+	tms320c6745_mcasp_device(machine_config const &mconfig, char const *tag, device_t *owner, u32 clock);
 
 	// EDMA synchronization events
 	auto axevt() { return m_axevt_cb.bind(); }

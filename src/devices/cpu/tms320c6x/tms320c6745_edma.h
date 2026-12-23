@@ -38,7 +38,8 @@ private:
 	void event(u32 channel);
 	void trigger(u32 set, bool qdma, u32 channel);
 	void completion(u32 tcc, bool interrupt, bool chain);
-	void update_interrupts(bool force);
+	void update_interrupts(u32 eval);
+	void set_error(u32 &reg, u32 bit);
 	void error_interrupt();
 	void process_events();
 
