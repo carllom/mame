@@ -152,9 +152,9 @@ private:
 	u8 m_mfi_reg[0x100] = { };
 	u8 m_mfi_ptr = 0;
 	bool m_mfi_address_phase = false;
-	// the CPU's GPIO inputs start high, the idle level of every switch and encoder phase
 	u8 m_dial[3] = { };
 	s32 m_steps[3] = { };        // detents still to send, positive means phase A leads
+	// starting high like the CPU's GPIO inputs, the idle level of every switch and encoder phase
 	u8 m_phase[3] = { 3, 3, 3 }; // bit 0 = phase A level, bit 1 = phase B level; detents sit with both equal
 	bool m_half_step[3] = { };   // one phase has moved, the other is next
 };
