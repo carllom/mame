@@ -4,7 +4,7 @@
 
     TMS320C6745/C6747 I2C controller (I2C0, I2C1)
 
-    Reference: SPRUH91D chapter 21.
+    Reference: SPRUH91D chapter 22.
 
     Master mode with byte-level callbacks for the devices on the bus.
     Transfers complete at once. Without callbacks nothing acknowledges.
@@ -173,6 +173,13 @@ u32 tms320c6745_i2c_device::ivr_r()
 	{
 		m_reg[ICSTR] &= ~(1U << n);
 		update_irq();
+
+		// the DSP latches the event on an edge, so pulse again for one still pending (SPRUH91D 22.3.10)
+		if (m_irq)
+		{
+			m_irq_cb(0);
+			m_irq_cb(1);
+		}
 	}
 	return n + 1;
 }
@@ -254,7 +261,11 @@ void tms320c6745_i2c_device::transmit()
 		return;
 	}
 
-	if (!(m_reg[ICMDR] & RM) && count_done())
+	if (m_reg[ICMDR] & RM)
+	{
+		m_reg[ICSTR] |= ARDY; // after every word transmitted in repeat mode
+	}
+	else if (count_done())
 	{
 		if (m_reg[ICMDR] & STP)
 			stop();

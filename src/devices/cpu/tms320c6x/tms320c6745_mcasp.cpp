@@ -4,7 +4,7 @@
 
     TMS320C6745/C6747 multichannel audio serial port (McASP0, McASP1)
 
-    Reference: SPRUH91D chapter 22.
+    Reference: SPRUH91D chapter 24.
 
     Word level model of TDM mode with the transmitter's clocks and frame
     sync: a timer ticks at every slot boundary. Each active transmit slot

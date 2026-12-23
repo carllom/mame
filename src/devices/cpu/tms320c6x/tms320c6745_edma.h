@@ -36,6 +36,7 @@ private:
 	static constexpr u32 PARAM_SETS = 128;
 
 	void event(u32 channel);
+	void qdma_event(u32 channel);
 	void trigger(u32 set, bool qdma, u32 channel);
 	void completion(u32 tcc, bool interrupt, bool chain);
 	void update_interrupts(u32 eval);

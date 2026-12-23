@@ -227,8 +227,8 @@ void tms320c6745_edma_device::param_w(offs_t offset, u32 data, u32 mem_mask)
 	u32 const word = offset % 8;
 	for (u32 q = 0; q < QCHANNELS; q++)
 	{
-		if (BIT(m_qeer, q) && (BIT(m_qchmap[q], 5, 9) == set) && (BIT(m_qchmap[q], 2, 3) == word))
-			m_qer |= 1U << q;
+		if ((BIT(m_qchmap[q], 5, 9) == set) && (BIT(m_qchmap[q], 2, 3) == word))
+			qdma_event(q);
 	}
 	if (m_qer)
 		process_events();
@@ -245,6 +245,17 @@ void tms320c6745_edma_device::event(u32 channel)
 	}
 	m_er |= 1U << channel;
 	process_events();
+}
+
+void tms320c6745_edma_device::qdma_event(u32 channel)
+{
+	// QER latches only enabled channels (SPRUH91D 16.4.2.7)
+	if (!BIT(m_qeer, channel))
+		return;
+	if (BIT(m_qer, channel))
+		set_error(m_qemr, channel); // missed event
+	else
+		m_qer |= 1U << channel;
 }
 
 void tms320c6745_edma_device::process_events()
@@ -384,6 +395,14 @@ void tms320c6745_edma_device::trigger(u32 set, bool qdma, u32 channel)
 			{
 				std::fill_n(p, 8, 0);
 				p[P_LINK] = 0xffff;
+			}
+
+			// the copy writes the trigger word of a QDMA channel mapped to this set,
+			// so a QDMA linked list runs on (SPRUH91D 16.2.3.7)
+			for (u32 q = 0; q < QCHANNELS; q++)
+			{
+				if (BIT(m_qchmap[q], 5, 9) == set)
+					qdma_event(q);
 			}
 		}
 		else

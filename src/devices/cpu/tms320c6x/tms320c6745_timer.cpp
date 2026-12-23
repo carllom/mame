@@ -4,7 +4,7 @@
 
     TMS320C6745/C6747 64-bit timer (Timer64P0, Timer64P1)
 
-    Reference: SPRUH91D chapter 26.
+    Reference: SPRUH91D chapter 28.
 
     Supports the 64-bit and dual 32-bit unchained general-purpose modes
     with one-shot, continuous and continuous-reload operation, counting
@@ -70,7 +70,7 @@ void tms320c6745_timer_device::device_reset()
 
 void tms320c6745_timer_device::map(address_map &map)
 {
-	map(0x00, 0x03).lr32(NAME([] () -> u32 { return 0x0044'7311; })); // PID12
+	map(0x00, 0x03).lr32(NAME([] () -> u32 { return 0x4472'020c; })); // REVID
 	map(0x04, 0x07).lrw32(NAME([this] () -> u32 { return m_emumgt; }), NAME([this] (u32 data) { m_emumgt = data; }));
 	map(0x10, 0x17).rw(FUNC(tms320c6745_timer_device::tim_r), FUNC(tms320c6745_timer_device::tim_w));
 	map(0x18, 0x1f).lr32(NAME([this] (offs_t offset) -> u32 { return m_prd[offset]; })).w(FUNC(tms320c6745_timer_device::prd_w));

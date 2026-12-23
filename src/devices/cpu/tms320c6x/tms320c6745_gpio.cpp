@@ -4,7 +4,7 @@
 
     TMS320C6745/C6747 general-purpose I/O (8 banks of 16 pins)
 
-    Reference: SPRUH91D chapter 15.
+    Reference: SPRUH91D chapter 20.
 
     Each pair of banks has DIR, OUT_DATA, SET_DATA, CLR_DATA, IN_DATA, the
     edge trigger set/clear registers and INTSTAT. Output pins read back
