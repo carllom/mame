@@ -201,7 +201,12 @@ void tms320c6745_edma_device::channel_w(offs_t offset, u32 data, u32 mask)
 	switch (offset)
 	{
 	case ECR: m_er &= ~data; break;
-	case ESR: m_esr |= data; process_events(); break; // manual trigger
+	case ESR: // manual trigger; a second one before the first is serviced is missed (SPRUH91D 16.2.4.1.2)
+		for (u32 missed = data & m_esr; missed; missed &= missed - 1)
+			set_error(m_emr, std::countr_zero(missed));
+		m_esr |= data;
+		process_events();
+		break;
 	case EECR: m_eer &= ~data; break;
 	case EESR: m_eer |= data; process_events(); break;
 	case SECR: m_ser &= ~data; process_events(); break; // events held back by a null set run now
@@ -435,7 +440,13 @@ void tms320c6745_edma_device::completion(u32 tcc, bool interrupt, bool chain)
 		update_interrupts(0);
 	}
 	if (chain)
-		m_cer |= 1U << tcc; // chained event
+	{
+		// a second chained event before the first is serviced is missed (16.2.4.1.3)
+		if (BIT(m_cer, tcc))
+			set_error(m_emr, tcc);
+		else
+			m_cer |= 1U << tcc;
+	}
 }
 
 void tms320c6745_edma_device::set_error(u32 &reg, u32 bit)
