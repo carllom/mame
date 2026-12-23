@@ -271,7 +271,9 @@ bool ms100bt_state::mfi_write(u8 data)
 		m_mfi_address_phase = false;
 	}
 	else
+	{
 		m_mfi_reg[m_mfi_ptr++] = data;
+	}
 	return true;
 }
 
