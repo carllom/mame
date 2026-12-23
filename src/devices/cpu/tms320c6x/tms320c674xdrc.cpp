@@ -67,7 +67,7 @@ enum
 };
 
 constexpr u32 MAX_BLOCK_PACKETS = 64;
-constexpr u32 BLOCK_SIZE = 16384;           // UML instructions in a block
+constexpr u32 BLOCK_SIZE = 65536;           // UML instructions in a block
 constexpr u32 BLOCK_PACKET_ESTIMATE = 32;   // more than an execute packet takes, besides its instructions
 constexpr u32 BLOCK_INSN_ESTIMATE = 64;     // more than an instruction takes
 constexpr u32 TSR_SPLX = 1U << 14;
@@ -643,28 +643,39 @@ void tms320c674x_device::drc_generate_invariant()
 void tms320c674x_device::drc_find_fast_ram()
 {
 	// RAM and ROM the recompiled code reads and writes directly, before the write tap hides the pointers
-	address_space &s = space(AS_PROGRAM);
 	m_fast_ram.clear();
-	for (u64 page = 0; page < 0x1'0000'0000U; page += 0x1000)
-	{
-		u32 const a = u32(page);
-		u8 *const r = reinterpret_cast<u8 *>(s.get_read_ptr(a));
-		if (!r || (reinterpret_cast<u8 *>(s.get_read_ptr(a + 0xffc)) != (r + 0xffc)))
-			continue;
-		u8 *const w = reinterpret_cast<u8 *>(s.get_write_ptr(a));
-		bool const writable = (w == r) && (reinterpret_cast<u8 *>(s.get_write_ptr(a + 0xffc)) == (w + 0xffc));
+	if (ENDIANNESS_NATIVE != ENDIANNESS_LITTLE)
+		return; // the direct accesses address bytes in host order
 
-		// contiguous pages in the same 16 MB region make a range
-		if (!m_fast_ram.empty())
+	address_space &s = space(AS_PROGRAM);
+	std::vector<memory_entry> read_map, write_map;
+	s.dump_maps(read_map, write_map);
+	auto const contiguous = [] (void *ptr, offs_t start, void *end_ptr, offs_t end) -> bool
+	{
+		return ptr && (end_ptr == (reinterpret_cast<u8 *>(ptr) + ((end & ~offs_t(3)) - start)));
+	};
+	for (memory_entry const &e : read_map)
+	{
+		// memory in a view can be switched out
+		u8 *const r = reinterpret_cast<u8 *>(s.get_read_ptr(e.start));
+		if (!e.context.empty() || !contiguous(r, e.start, s.get_read_ptr(e.end & ~offs_t(3)), e.end))
+			continue;
+
+		// one range per 16 MB code region
+		for (u64 a = e.start; a <= e.end; )
 		{
-			fast_ram &last = m_fast_ram.back();
-			if (((last.start + last.size) == a) && ((last.base + last.size) == r) && (last.writable == writable) && (a & 0x00ff'ffff))
-			{
-				last.size += 0x1000;
-				continue;
-			}
+			u32 const start = u32(a);
+			u32 const end = std::min<u32>(e.end, start | 0x00ff'ffff);
+			u8 *const base = r + (start - e.start);
+			auto const w = std::find_if(
+					write_map.begin(), write_map.end(),
+					[start] (memory_entry const &x) { return (x.start <= start) && (start <= x.end); });
+			bool const writable =
+					(w != write_map.end()) && w->context.empty() && (w->end >= end) &&
+					(s.get_write_ptr(start) == base) && contiguous(base, start, s.get_write_ptr(end & ~u32(3)), end);
+			m_fast_ram.push_back(fast_ram{ start, end - start + 1, base, writable, nullptr });
+			a = u64(end) + 1;
 		}
-		m_fast_ram.push_back(fast_ram{ a, 0x1000, r, writable, nullptr });
 	}
 
 	// largest writable ranges first, global addresses before local ones
