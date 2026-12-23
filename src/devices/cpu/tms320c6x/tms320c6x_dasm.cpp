@@ -815,7 +815,11 @@ void tms320c6x_disassembler::decode16(u16 o, u32 header, u32 pce1, insn &i)
 	u32 const xside = x ? (side ^ 32) : side;
 
 	auto const r3 = [roff] (u32 sd, u32 n) -> u8 { return sd + roff + n; };
-	auto const cross = [&i, x] () { if (x) i.flags |= F_CROSS; };
+	auto const cross = [&i, x] ()
+	{
+		if (x)
+			i.flags |= F_CROSS;
+	};
 
 	if (BIT(o, 1, 2) == 2)
 	{
@@ -828,9 +832,9 @@ void tms320c6x_disassembler::decode16(u16 o, u32 header, u32 pce1, insn &i)
 
 		bool dw = false;
 		bool na = false;
-		auto const pick = [&i, &dw, &na, sz, dsz, ldst, o, t, roff] (bool word_only)
+		auto const pick = [&i, &dw, &na, sz, dsz, ldst, o, t, roff] ()
 		{
-			if (word_only || !sz)
+			if (!sz)
 			{
 				if (BIT(dsz, 2))
 				{
@@ -863,7 +867,7 @@ void tms320c6x_disassembler::decode16(u16 o, u32 header, u32 pce1, insn &i)
 		if (!BIT(o, 10))
 		{
 			// Doff4: *ptr[ucst4]
-			pick(false);
+			pick();
 			i.mode = AM_POS_OFFSET;
 			i.cst = (BIT(o, 11) << 3) | BIT(o, 13, 3);
 			if (na)
@@ -872,7 +876,7 @@ void tms320c6x_disassembler::decode16(u16 o, u32 header, u32 pce1, insn &i)
 		else if (!BIT(o, 11))
 		{
 			// Dind: *ptr[src1]
-			pick(false);
+			pick();
 			i.mode = AM_POS_OFFSET;
 			i.offset_reg = true;
 			i.a = r3(side, BIT(o, 13, 3));
@@ -892,7 +896,7 @@ void tms320c6x_disassembler::decode16(u16 o, u32 header, u32 pce1, insn &i)
 		else
 		{
 			// Dinc: *ptr[ucst2]++, Ddec: *--ptr[ucst2]
-			pick(false);
+			pick();
 			i.mode = BIT(o, 14) ? AM_PREDEC : AM_POSTINC;
 			i.cst = BIT(o, 13) + 1;
 		}

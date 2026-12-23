@@ -214,7 +214,6 @@ struct tms320c674x_device::drc_compiler
 		int code;
 		bool irq;
 		drc_suspend *suspend;   // carry on from here in the next time slice
-		std::vector<s16> branch_preds;
 	};
 
 	u32 cycle = 0;
@@ -440,7 +439,12 @@ struct tms320c674x_device::drc_funcs
 		{
 			drc_flight const &b = e.branches[n];
 			if ((b.pred >= 0) && !core.drc_pred[b.pred])
+			{
+				// not taken, but interrupts still wait for its delay slots
+				if (b.landing > e.boundary)
+					core.int_block = std::max(core.int_block, core.drc_base + b.landing);
 				continue;
+			}
 			u32 const target = b.dynamic ? core.drc_btarget[b.slot] : b.target;
 			if (b.landing <= e.boundary)
 			{
@@ -525,8 +529,8 @@ struct tms320c674x_device::drc_funcs
 
 bool tms320c674x_device::drc_clean() const
 {
-	// recompiled code starts at an execute packet with no branch in flight
-	return !m_core->idle && !m_core->nop_cycles && !m_core->branches && !m_lb.active;
+	// recompiled code starts at an execute packet with no branch in flight, taken or not
+	return !m_core->idle && !m_core->nop_cycles && !m_core->branches && (m_core->cycle >= m_core->int_block) && !m_lb.active;
 }
 
 bool tms320c674x_device::drc_resume()
@@ -553,6 +557,7 @@ bool tms320c674x_device::drc_resume()
 		}
 	}
 	m_core->branches = 0;
+	m_core->int_block = 0; // the loop knows which branches are in flight
 	m_core->nop_cycles = 0;
 	m_lb.active = false;
 	m_lb.reload_start = false;
@@ -881,7 +886,7 @@ void tms320c674x_device::drc_compile_block(u32 pc)
 
 				// a new cycle begins
 				drc_boundary(block, c, c.cycle);
-				if (!count || (c.irq_dirty && !c.branch_taken()))
+				if (!count || (c.irq_dirty && c.branches.empty()))
 				{
 					drc_irq_check(block, c, fetch);
 					c.irq_dirty = false;
@@ -953,12 +958,13 @@ void tms320c674x_device::drc_compile_block(u32 pc)
 						UML_JMPc(block, uml::COND_E, skip);
 					}
 
-					// the interpreter takes over if another branch is still in flight
+					// the interpreter takes over if another branch is still in flight, taken or not
 					drc_exit *const exit = (c.branches.size() > 1) ? drc_make_exit(block, c, landing, e.next, 0, 0) : nullptr;
 					c.branches.erase(c.branches.begin());
 					if (exit)
-						drc_test_branches(block, c, drc_exit_stub(c, exit, EXECUTE_CONTINUE));
-					drc_block_end(block, c, landing, target);
+						UML_JMP(block, drc_exit_stub(c, exit, EXECUTE_CONTINUE));
+					else
+						drc_block_end(block, c, landing, target);
 
 					if (b.pred < 0)
 					{
@@ -984,12 +990,6 @@ void tms320c674x_device::drc_compile_block(u32 pc)
 				UML_LABEL(block, s.label);
 				if (s.irq)
 				{
-					// not while a branch is in flight
-					for (s16 const pred : s.branch_preds)
-					{
-						UML_TEST(block, uml::mem(&m_core->drc_pred[pred]), uml::mem(&m_core->drc_pred[pred]));
-						UML_JMPc(block, uml::COND_NE, s.resume);
-					}
 					UML_CALLC(block, &drc_funcs::poll_irq, this);
 					UML_TEST(block, uml::mem(&m_core->drc_arg0), uml::mem(&m_core->drc_arg0));
 					UML_JMPc(block, uml::COND_E, s.resume);
@@ -1125,8 +1125,6 @@ void tms320c674x_device::drc_irq_check(drcuml_block &block, drc_compiler &c, u32
 	drc_compiler::stub &s = c.stubs.back();
 	s.irq = true;
 	s.resume = resume;
-	for (drc_flight const &b : c.branches)
-		s.branch_preds.push_back(b.pred);
 
 	UML_TEST(block, uml::mem(&m_core->irq_poll), uml::mem(&m_core->irq_poll));
 	UML_JMPc(block, uml::COND_NE, check);
@@ -1227,10 +1225,7 @@ struct tms320c674x_device::drc_lb_decision
 	u8 shifts;          // COND: condition shifts this cycle before the test
 	s16 pred;           // BRANCH: the branch's condition
 
-	bool operator==(drc_lb_decision const &d) const
-	{
-		return (kind == d.kind) && (from_rilc == d.from_rilc) && (sub == d.sub) && (shifts == d.shifts) && (pred == d.pred);
-	}
+	bool operator==(drc_lb_decision const &) const = default;
 };
 
 // a reason to let the interpreter run the cycle
@@ -1244,10 +1239,7 @@ struct tms320c674x_device::drc_lb_check
 	u8 sub;
 	u32 threshold;
 
-	bool operator==(drc_lb_check const &c) const
-	{
-		return (kind == c.kind) && (check_ilc == c.check_ilc) && (from_rilc == c.from_rilc) && (sub == c.sub) && (threshold == c.threshold);
-	}
+	bool operator==(drc_lb_check const &) const = default;
 };
 
 // the loop buffer's environment while compiling: decisions come from a list, everything else is recorded
@@ -2088,7 +2080,7 @@ uml::parameter tms320c674x_device::drc_src_b(insn const &i) const
 	return (i.flags & dasm::F_B_CST) ? uml::parameter(u32(i.cst)) : drc_reg(i.b);
 }
 
-uml::parameter tms320c674x_device::drc_dest(drcuml_block &block, drc_compiler &c, drc_packet &p, u32 r, u32 delay)
+uml::parameter tms320c674x_device::drc_dest(drc_compiler &c, drc_packet &p, u32 r, u32 delay)
 {
 	// a result visible next cycle that nothing later in the packet reads can be written now
 	if (!delay && (r < 64) && !BIT(p.later_reads, r) && !c.pending_to(r, c.cycle + 1))
@@ -2236,45 +2228,45 @@ bool tms320c674x_device::drc_insn(drcuml_block &block, drc_compiler &c, drc_pack
 	{
 	case dasm::OP_MVK:
 	case dasm::OP_ADDKPC:
-		UML_MOV(block, drc_dest(block, c, p, d, 0), u32(i.cst));
+		UML_MOV(block, drc_dest(c, p, d, 0), u32(i.cst));
 		break;
 	case dasm::OP_MVKH:
 		UML_AND(block, I0, drc_reg(d), 0xffff);
-		UML_OR(block, drc_dest(block, c, p, d, 0), I0, u32(i.cst) & 0xffff'0000);
+		UML_OR(block, drc_dest(c, p, d, 0), I0, u32(i.cst) & 0xffff'0000);
 		break;
 	case dasm::OP_MV:
-		UML_MOV(block, drc_dest(block, c, p, d, 0), drc_reg(i.b));
+		UML_MOV(block, drc_dest(c, p, d, 0), drc_reg(i.b));
 		break;
 	case dasm::OP_ADDK:
-		UML_ADD(block, drc_dest(block, c, p, d, 0), drc_reg(d), u32(i.cst));
+		UML_ADD(block, drc_dest(c, p, d, 0), drc_reg(d), u32(i.cst));
 		break;
 
 	case dasm::OP_ADD: case dasm::OP_ADDAB:
-		UML_ADD(block, drc_dest(block, c, p, d, 0), drc_src_a(i), drc_src_b(i));
+		UML_ADD(block, drc_dest(c, p, d, 0), drc_src_a(i), drc_src_b(i));
 		break;
 	case dasm::OP_SUB: case dasm::OP_SUBAB:
-		UML_SUB(block, drc_dest(block, c, p, d, 0), drc_src_a(i), drc_src_b(i));
+		UML_SUB(block, drc_dest(c, p, d, 0), drc_src_a(i), drc_src_b(i));
 		break;
 	case dasm::OP_ADDAH: case dasm::OP_ADDAW: case dasm::OP_ADDAD:
 		UML_SHL(block, I0, drc_src_b(i), (i.op == dasm::OP_ADDAH) ? 1 : (i.op == dasm::OP_ADDAW) ? 2 : 3);
-		UML_ADD(block, drc_dest(block, c, p, d, 0), drc_src_a(i), I0);
+		UML_ADD(block, drc_dest(c, p, d, 0), drc_src_a(i), I0);
 		break;
 	case dasm::OP_SUBAH: case dasm::OP_SUBAW:
 		UML_SHL(block, I0, drc_src_b(i), (i.op == dasm::OP_SUBAH) ? 1 : 2);
-		UML_SUB(block, drc_dest(block, c, p, d, 0), drc_src_a(i), I0);
+		UML_SUB(block, drc_dest(c, p, d, 0), drc_src_a(i), I0);
 		break;
 	case dasm::OP_AND:
-		UML_AND(block, drc_dest(block, c, p, d, 0), drc_src_a(i), drc_src_b(i));
+		UML_AND(block, drc_dest(c, p, d, 0), drc_src_a(i), drc_src_b(i));
 		break;
 	case dasm::OP_ANDN:
 		UML_XOR(block, I0, drc_src_b(i), ~u32(0));
-		UML_AND(block, drc_dest(block, c, p, d, 0), drc_src_a(i), I0);
+		UML_AND(block, drc_dest(c, p, d, 0), drc_src_a(i), I0);
 		break;
 	case dasm::OP_OR:
-		UML_OR(block, drc_dest(block, c, p, d, 0), drc_src_a(i), drc_src_b(i));
+		UML_OR(block, drc_dest(c, p, d, 0), drc_src_a(i), drc_src_b(i));
 		break;
 	case dasm::OP_XOR:
-		UML_XOR(block, drc_dest(block, c, p, d, 0), drc_src_a(i), drc_src_b(i));
+		UML_XOR(block, drc_dest(c, p, d, 0), drc_src_a(i), drc_src_b(i));
 		break;
 
 	case dasm::OP_CMPEQ: case dasm::OP_CMPGT: case dasm::OP_CMPGTU: case dasm::OP_CMPLT: case dasm::OP_CMPLTU:
@@ -2285,7 +2277,7 @@ bool tms320c674x_device::drc_insn(drcuml_block &block, drc_compiler &c, drc_pack
 					(i.op == dasm::OP_CMPGTU) ? COND_A :
 					(i.op == dasm::OP_CMPLT) ? COND_L : COND_B;
 			UML_CMP(block, drc_src_a(i), drc_src_b(i));
-			UML_SETc(block, cond, drc_dest(block, c, p, d, 0));
+			UML_SETc(block, cond, drc_dest(c, p, d, 0));
 		}
 		break;
 
@@ -2294,11 +2286,11 @@ bool tms320c674x_device::drc_insn(drcuml_block &block, drc_compiler &c, drc_pack
 		{
 			u32 const n = i.cst & 0x3f;
 			if (n >= 32)
-				UML_MOV(block, drc_dest(block, c, p, d, 0), 0);
+				UML_MOV(block, drc_dest(c, p, d, 0), 0);
 			else if (i.op == dasm::OP_SHL)
-				UML_SHL(block, drc_dest(block, c, p, d, 0), drc_src_a(i), n);
+				UML_SHL(block, drc_dest(c, p, d, 0), drc_src_a(i), n);
 			else
-				UML_SHR(block, drc_dest(block, c, p, d, 0), drc_src_a(i), n);
+				UML_SHR(block, drc_dest(c, p, d, 0), drc_src_a(i), n);
 		}
 		else
 		{
@@ -2309,29 +2301,29 @@ bool tms320c674x_device::drc_insn(drcuml_block &block, drc_compiler &c, drc_pack
 				UML_SHR(block, I0, drc_src_a(i), I1);
 			UML_CMP(block, I1, 32);
 			UML_MOVc(block, COND_AE, I0, 0);
-			UML_MOV(block, drc_dest(block, c, p, d, 0), I0);
+			UML_MOV(block, drc_dest(c, p, d, 0), I0);
 		}
 		break;
 	case dasm::OP_SHR:
 		if (i.flags & dasm::F_B_CST)
 		{
-			UML_SAR(block, drc_dest(block, c, p, d, 0), drc_src_a(i), std::min<u32>(i.cst & 0x3f, 31));
+			UML_SAR(block, drc_dest(c, p, d, 0), drc_src_a(i), std::min<u32>(i.cst & 0x3f, 31));
 		}
 		else
 		{
 			UML_AND(block, I1, drc_src_b(i), 0x3f);
 			UML_CMP(block, I1, 31);
 			UML_MOVc(block, COND_A, I1, 31);
-			UML_SAR(block, drc_dest(block, c, p, d, 0), drc_src_a(i), I1);
+			UML_SAR(block, drc_dest(c, p, d, 0), drc_src_a(i), I1);
 		}
 		break;
 
 	case dasm::OP_EXT: case dasm::OP_EXTU:
 		UML_SHL(block, I0, drc_reg(i.a), u32(i.cst) & 0x1f);
 		if (i.op == dasm::OP_EXT)
-			UML_SAR(block, drc_dest(block, c, p, d, 0), I0, u32(i.cst2) & 0x1f);
+			UML_SAR(block, drc_dest(c, p, d, 0), I0, u32(i.cst2) & 0x1f);
 		else
-			UML_SHR(block, drc_dest(block, c, p, d, 0), I0, u32(i.cst2) & 0x1f);
+			UML_SHR(block, drc_dest(c, p, d, 0), I0, u32(i.cst2) & 0x1f);
 		break;
 	case dasm::OP_SET: case dasm::OP_CLR:
 		{
@@ -2340,9 +2332,9 @@ bool tms320c674x_device::drc_insn(drcuml_block &block, drc_compiler &c, drc_pack
 			if (cstb >= csta)
 				mask = make_bitmask<u32>(cstb - csta + 1) << csta;
 			if (i.op == dasm::OP_SET)
-				UML_OR(block, drc_dest(block, c, p, d, 0), drc_reg(i.a), mask);
+				UML_OR(block, drc_dest(c, p, d, 0), drc_reg(i.a), mask);
 			else
-				UML_AND(block, drc_dest(block, c, p, d, 0), drc_reg(i.a), ~mask);
+				UML_AND(block, drc_dest(c, p, d, 0), drc_reg(i.a), ~mask);
 		}
 		break;
 
@@ -2356,7 +2348,7 @@ bool tms320c674x_device::drc_insn(drcuml_block &block, drc_compiler &c, drc_pack
 		break;
 
 	case dasm::OP_MVD:
-		UML_MOV(block, drc_dest(block, c, p, d, 3), drc_reg(i.b));
+		UML_MOV(block, drc_dest(c, p, d, 3), drc_reg(i.b));
 		break;
 
 	case dasm::OP_SADD:
@@ -2369,7 +2361,7 @@ bool tms320c674x_device::drc_insn(drcuml_block &block, drc_compiler &c, drc_pack
 			UML_XOR(block, I0, I1, 0x7fff'ffff);
 			UML_OR(block, mem(&m_core->csr), mem(&m_core->csr), 1U << 9); // SAT
 			UML_LABEL(block, done);
-			UML_MOV(block, drc_dest(block, c, p, d, 0), I0);
+			UML_MOV(block, drc_dest(c, p, d, 0), I0);
 		}
 		break;
 
@@ -2392,7 +2384,7 @@ bool tms320c674x_device::drc_insn(drcuml_block &block, drc_compiler &c, drc_pack
 			UML_DMULSLW(block, I2, I0, I1);
 			UML_DSAR(block, I2, I2, 31);
 			UML_LABEL(block, done);
-			UML_MOV(block, drc_dest(block, c, p, d, 3), I2);
+			UML_MOV(block, drc_dest(c, p, d, 3), I2);
 		}
 		break;
 
@@ -2409,7 +2401,7 @@ bool tms320c674x_device::drc_insn(drcuml_block &block, drc_compiler &c, drc_pack
 			UML_FSMUL(block, F0, F0, F1);
 		UML_ICOPYFS(block, I0, F0);
 		drc_sp_out(block, I0);
-		UML_MOV(block, drc_dest(block, c, p, d, 3), I0);
+		UML_MOV(block, drc_dest(c, p, d, 3), I0);
 		break;
 
 	case dasm::OP_CMPEQSP: case dasm::OP_CMPGTSP: case dasm::OP_CMPLTSP:
@@ -2424,21 +2416,21 @@ bool tms320c674x_device::drc_insn(drcuml_block &block, drc_compiler &c, drc_pack
 			UML_FSCMP(block, F0, F1);
 		UML_SETc(block, (i.op == dasm::OP_CMPEQSP) ? COND_E : COND_A, I0);
 		UML_SETc(block, COND_NU, I1);
-		UML_AND(block, drc_dest(block, c, p, d, 0), I0, I1);
+		UML_AND(block, drc_dest(c, p, d, 0), I0, I1);
 		break;
 
 	case dasm::OP_ABSSP:
 		drc_sp_in(block, I0, drc_reg(i.b));
 		UML_AND(block, I0, I0, 0x7fff'ffff);
 		drc_sp_out(block, I0);
-		UML_MOV(block, drc_dest(block, c, p, d, 0), I0);
+		UML_MOV(block, drc_dest(c, p, d, 0), I0);
 		break;
 
 	case dasm::OP_INTSP:
 		UML_FSFRINT(block, F0, drc_reg(i.b), SIZE_DWORD);
 		UML_ICOPYFS(block, I0, F0);
 		drc_sp_out(block, I0);
-		UML_MOV(block, drc_dest(block, c, p, d, 3), I0);
+		UML_MOV(block, drc_dest(c, p, d, 3), I0);
 		break;
 
 	case dasm::OP_SPINT: case dasm::OP_SPTRUNC:
@@ -2463,7 +2455,7 @@ bool tms320c674x_device::drc_insn(drcuml_block &block, drc_compiler &c, drc_pack
 			UML_FSCOPYI(block, F0, I1);
 			UML_FSTOINT(block, I0, F0, SIZE_DWORD, (i.op == dasm::OP_SPINT) ? ROUND_ROUND : ROUND_TRUNC);
 			UML_LABEL(block, done);
-			UML_MOV(block, drc_dest(block, c, p, d, 3), I0);
+			UML_MOV(block, drc_dest(c, p, d, 3), I0);
 		}
 		break;
 
@@ -2482,7 +2474,7 @@ bool tms320c674x_device::drc_insn(drcuml_block &block, drc_compiler &c, drc_pack
 		UML_FSFRFLT(block, F1, F0, SIZE_QWORD);
 		UML_ICOPYFS(block, I0, F1);
 		drc_sp_out(block, I0);
-		UML_MOV(block, drc_dest(block, c, p, d, 3), I0);
+		UML_MOV(block, drc_dest(c, p, d, 3), I0);
 		break;
 
 	case dasm::OP_ADDDP: case dasm::OP_SUBDP:
@@ -2549,7 +2541,7 @@ bool tms320c674x_device::drc_insn(drcuml_block &block, drc_compiler &c, drc_pack
 			UML_FDCMP(block, F0, F1);
 		UML_SETc(block, (i.op == dasm::OP_CMPEQDP) ? COND_E : COND_A, I0);
 		UML_SETc(block, COND_NU, I1);
-		UML_AND(block, drc_dest(block, c, p, d, 1), I0, I1);
+		UML_AND(block, drc_dest(c, p, d, 1), I0, I1);
 		break;
 
 	default:
@@ -2564,9 +2556,9 @@ bool tms320c674x_device::drc_insn(drcuml_block &block, drc_compiler &c, drc_pack
 void tms320c674x_device::drc_dest_dp(drcuml_block &block, drc_compiler &c, drc_packet &p, u32 r, u32 delay, uml::parameter value)
 {
 	// a double-precision result: the low word is written a cycle before the high word
-	UML_MOV(block, drc_dest(block, c, p, r & ~1U, delay - 1), value);
+	UML_MOV(block, drc_dest(c, p, r & ~1U, delay - 1), value);
 	UML_DSHR(block, uml::I3, value, 32);
-	UML_MOV(block, drc_dest(block, c, p, r | 1U, delay), uml::I3);
+	UML_MOV(block, drc_dest(c, p, r | 1U, delay), uml::I3);
 }
 
 void tms320c674x_device::drc_late_read(drcuml_block &block, drc_compiler &c, u32 r, u32 cycles, u32 *dst)
@@ -2750,7 +2742,7 @@ void tms320c674x_device::drc_load(drcuml_block &block, drc_compiler &c, drc_pack
 			((i.op == dasm::OP_LDDW) || (i.op == dasm::OP_LDNDW)) ? 3 : 2;
 	drc_address(block, c, i, shift);
 	if (i.mode >= dasm::AM_PREDEC)
-		UML_MOV(block, drc_dest(block, c, p, i.base, 0), I1);
+		UML_MOV(block, drc_dest(c, p, i.base, 0), I1);
 
 	u32 const d = i.dst;
 	switch (i.op)
@@ -2759,32 +2751,32 @@ void tms320c674x_device::drc_load(drcuml_block &block, drc_compiler &c, drc_pack
 		UML_CALLH(block, *m_read8);
 		if (i.op == dasm::OP_LDB)
 			UML_SEXT(block, I1, I1, SIZE_BYTE);
-		UML_MOV(block, drc_dest(block, c, p, d, 4), I1);
+		UML_MOV(block, drc_dest(c, p, d, 4), I1);
 		break;
 	case dasm::OP_LDH: case dasm::OP_LDHU:
 		UML_AND(block, I0, I0, ~1U);
 		UML_CALLH(block, *m_read16);
 		if (i.op == dasm::OP_LDH)
 			UML_SEXT(block, I1, I1, SIZE_WORD);
-		UML_MOV(block, drc_dest(block, c, p, d, 4), I1);
+		UML_MOV(block, drc_dest(c, p, d, 4), I1);
 		break;
 	case dasm::OP_LDW:
 		UML_AND(block, I0, I0, ~3U);
 		UML_CALLH(block, *m_read32);
-		UML_MOV(block, drc_dest(block, c, p, d, 4), I1);
+		UML_MOV(block, drc_dest(c, p, d, 4), I1);
 		break;
 	case dasm::OP_LDNW:
 		UML_CALLH(block, *m_read32u);
-		UML_MOV(block, drc_dest(block, c, p, d, 4), I1);
+		UML_MOV(block, drc_dest(c, p, d, 4), I1);
 		break;
 	case dasm::OP_LDDW: case dasm::OP_LDNDW:
 		if (i.op == dasm::OP_LDDW)
 			UML_AND(block, I0, I0, ~7U);
 		UML_CALLH(block, (i.op == dasm::OP_LDDW) ? *m_read32 : *m_read32u);
-		UML_MOV(block, drc_dest(block, c, p, d & ~1U, 4), I1);
+		UML_MOV(block, drc_dest(c, p, d & ~1U, 4), I1);
 		UML_ADD(block, I0, I0, 4);
 		UML_CALLH(block, (i.op == dasm::OP_LDDW) ? *m_read32 : *m_read32u);
-		UML_MOV(block, drc_dest(block, c, p, d | 1U, 4), I1);
+		UML_MOV(block, drc_dest(c, p, d | 1U, 4), I1);
 		break;
 	default:
 		break;
@@ -2825,7 +2817,7 @@ void tms320c674x_device::drc_store(drcuml_block &block, drc_compiler &c, drc_pac
 	p.stores.push_back(s);
 
 	if (i.mode >= dasm::AM_PREDEC)
-		UML_MOV(block, drc_dest(block, c, p, i.base, 0), I1);
+		UML_MOV(block, drc_dest(c, p, i.base, 0), I1);
 
 	c.irq_dirty = true;
 }
@@ -2892,10 +2884,10 @@ void tms320c674x_device::drc_branch(drcuml_block &block, drc_compiler &c, drc_pa
 		c.irq_dirty = true;
 		break;
 	case dasm::OP_CALLP:
-		UML_MOV(block, drc_dest(block, c, p, i.dst, 0), next_pc);
+		UML_MOV(block, drc_dest(c, p, i.dst, 0), next_pc);
 		break;
 	case dasm::OP_BDEC:
-		UML_SUB(block, drc_dest(block, c, p, i.dst, 0), drc_reg(i.dst), 1);
+		UML_SUB(block, drc_dest(c, p, i.dst, 0), drc_reg(i.dst), 1);
 		break;
 	default:
 		break;

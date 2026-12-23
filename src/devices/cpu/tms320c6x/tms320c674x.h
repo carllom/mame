@@ -169,6 +169,7 @@ private:
 		u64 branch_when[BRANCH_SLOTS] = { };
 		u32 branch_target[BRANCH_SLOTS] = { };
 		u8 branches = 0;
+		u64 int_block = 0;  // a branch not taken holds off interrupts until this cycle
 		u32 nop_cycles = 0;
 		bool idle = false;
 		u32 irq_poll = 0;   // something an interrupt depends on has changed
@@ -324,6 +325,7 @@ private:
 	template <typename Env> static bool sploop_interruptible(loop_buffer const &lb, Env &env);
 	static constexpr u32 unit_mask(u8 unit);
 	static u32 insn_nops(insn const &i);
+	static bool is_branch(insn const &i);
 	static void lb_decode(loop_buffer &lb);
 
 	// recompiler
@@ -376,7 +378,7 @@ private:
 	bool drc_lb_successor(drcuml_block &block, drc_compiler &c, drc_lb_graph &g, drc_lb_state next, std::vector<u8> const &actions, std::vector<u32> const &landed, std::vector<drc_pending> const &pending, s16 cond_now);
 	bool drc_insn(drcuml_block &block, drc_compiler &c, drc_packet &p, insn const &i, u32 next_pc);
 	void drc_fallback(drcuml_block &block, drc_compiler &c, insn const &i, u32 pce1, u32 next_pc, u32 pc);
-	uml::parameter drc_dest(drcuml_block &block, drc_compiler &c, drc_packet &p, u32 r, u32 delay);
+	uml::parameter drc_dest(drc_compiler &c, drc_packet &p, u32 r, u32 delay);
 	uml::parameter drc_reg(u32 r) const;
 	uml::parameter drc_src_a(insn const &i) const;
 	uml::parameter drc_src_b(insn const &i) const;

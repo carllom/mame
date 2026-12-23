@@ -45,6 +45,19 @@ inline u32 tms320c674x_device::insn_nops(insn const &i)
 	}
 }
 
+inline bool tms320c674x_device::is_branch(insn const &i)
+{
+	switch (i.op)
+	{
+	case dasm::OP_B: case dasm::OP_B_REG: case dasm::OP_B_IRP: case dasm::OP_B_NRP:
+	case dasm::OP_BNOP: case dasm::OP_BNOP_REG: case dasm::OP_BDEC: case dasm::OP_BPOS:
+	case dasm::OP_CALLP:
+		return true;
+	default:
+		return false;
+	}
+}
+
 template <typename Env>
 void tms320c674x_device::lb_packet(loop_buffer &lb, Env &env, insn const *ep, u32 count, u32 &mask, bool &kernel, bool &restart)
 {

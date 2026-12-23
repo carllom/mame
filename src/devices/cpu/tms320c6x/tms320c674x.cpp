@@ -38,7 +38,6 @@
 #include "tms320c674xlb.ipp"
 
 #include <algorithm>
-#include <bit>
 #include <cmath>
 #include <utility>
 
@@ -258,6 +257,7 @@ void tms320c674x_device::device_start()
 	save_item(NAME(m_core->branch_when));
 	save_item(NAME(m_core->branch_target));
 	save_item(NAME(m_core->branches));
+	save_item(NAME(m_core->int_block));
 	save_item(NAME(m_core->nop_cycles));
 	save_item(NAME(m_core->idle));
 	save_item(NAME(m_core->irq_poll));
@@ -333,6 +333,7 @@ void tms320c674x_device::device_reset()
 	std::fill(std::begin(m_core->wb_count), std::end(m_core->wb_count), 0);
 	m_core->wb_total = 0;
 	m_core->branches = 0;
+	m_core->int_block = 0;
 	m_core->nop_cycles = 0;
 	m_core->idle = false;
 	m_core->irq_poll = 1;
@@ -361,9 +362,9 @@ void tms320c674x_device::device_post_load()
 
 void tms320c674x_device::execute_set_input(int inputnum, int state)
 {
-	int const bit = (inputnum == INPUT_LINE_NMI) ? 1 : inputnum;
-	if ((bit < 1) || (bit > 15) || (bit == 2) || (bit == 3))
+	if ((inputnum != INPUT_LINE_NMI) && ((inputnum < 4) || (inputnum > 15)))
 		return;
+	int const bit = (inputnum == INPUT_LINE_NMI) ? 1 : inputnum;
 
 	if (state && !BIT(m_int_lines, bit))
 	{
@@ -387,8 +388,8 @@ void tms320c674x_device::interrupt_pulse(u32 line)
 
 int tms320c674x_device::pending_interrupt() const
 {
-	// not in branch delay slots
-	if (m_core->branches || !BIT(m_core->ier, 1))
+	// not in the delay slots of a branch, taken or not
+	if (m_core->branches || (m_core->cycle < m_core->int_block) || !BIT(m_core->ier, 1))
 		return -1;
 
 	if (BIT(m_core->ifr, 1))
@@ -440,7 +441,7 @@ void tms320c674x_device::take_interrupt(int number, u32 return_pc, bool splx)
 	m_core->tsr = (m_core->tsr & ~0x44caU) | (1U << 9); // SGIE, XEN, CXM, EXC and SPLX cleared, INT set
 	m_core->irq_poll = 1;
 
-	standard_irq_callback(number, return_pc);
+	standard_irq_callback((number == 1) ? INPUT_LINE_NMI : number, return_pc);
 	m_core->pc = (m_core->istp & 0xffff'fc00) | (number << 5);
 }
 
@@ -685,7 +686,7 @@ void tms320c674x_device::step()
 		if (m_core->idle)
 		{
 			// with nothing in flight, the rest of the time slice passes at once
-			if (!m_core->branches && !m_core->wb_total && !m_lb.active && (m_core->icount > 1))
+			if (!m_core->branches && (m_core->cycle >= m_core->int_block) && !m_core->wb_total && !m_lb.active && (m_core->icount > 1))
 			{
 				m_core->cycle += m_core->icount - 1;
 				m_core->icount = 1;
@@ -744,11 +745,19 @@ void tms320c674x_device::step()
 		}
 		bool const is_sploop = (i.op == dasm::OP_SPLOOPD) || (i.op == dasm::OP_SPLOOP) || (i.op == dasm::OP_SPLOOPW);
 		if (condition(i))
+		{
 			execute(i, pce1[n], next);
+		}
 		else if (!is_sploop)
+		{
 			m_ep_nops = std::max(m_ep_nops, insn_nops(i)); // BNOP and protected loads keep their NOP cycles when the condition is false
+			if (is_branch(i))
+				m_core->int_block = m_core->cycle + 6;
+		}
 		else
+		{
 			execute(i, pce1[n], next); // the condition only matters for reload or termination
+		}
 	}
 
 	// loop buffer instructions; their NOP counts (protected loads, BNOP) don't hold up program fetch
@@ -878,7 +887,7 @@ void tms320c674x_device::write_control(u32 crlo, u32 value)
 	m_core->irq_poll = 1;
 	switch (crlo)
 	{
-	case 0x00: m_core->amr = value; break;
+	case 0x00: m_core->amr = value & 0x03ff'ffff; break;
 	case 0x01: m_core->csr = (m_core->csr & 0xffff'0100) | (value & 0x0000'fcff) | (m_core->csr & value & 0x0000'0200); break; // SAT can only be cleared
 	case 0x02: m_core->ifr |= value & 0xfff0; break;      // ISR
 	case 0x03: m_core->ifr &= ~(value & 0xfff0); break;   // ICR
@@ -896,10 +905,10 @@ void tms320c674x_device::write_control(u32 crlo, u32 value)
 	case 0x0d: write(REG_ILC, value, 3); break;
 	case 0x0e: write(REG_RILC, value, 3); break;
 	case 0x0f: m_core->rep = value; break;
-	case 0x12: m_core->fadcr = value; break;
-	case 0x13: m_core->faucr = value; break;
-	case 0x14: m_core->fmcr = value; break;
-	case 0x15: m_core->ssr = value; break;
+	case 0x12: m_core->fadcr = value & 0x07ff'07ff; break;
+	case 0x13: m_core->faucr = value & 0x07ff'07ff; break;
+	case 0x14: m_core->fmcr = value & 0x07ff'07ff; break;
+	case 0x15: m_core->ssr = value & 0x3f; break;
 	case 0x16: m_core->gplya = value; break;
 	case 0x17: m_core->gplyb = value; break;
 	case 0x18: m_core->gfpgfr = value & 0x0700'00ff; break;
@@ -908,10 +917,10 @@ void tms320c674x_device::write_control(u32 crlo, u32 value)
 		m_core->csr = (m_core->csr & ~1U) | (value & 1);
 		break;
 	case 0x1b:
-		m_core->itsr = value & ~1U;
+		m_core->itsr = value & 0xc6de; // reserved bits read as 0
 		m_core->csr = (m_core->csr & ~2U) | ((value & 1) << 1);
 		break;
-	case 0x1c: m_core->ntsr = value; break;
+	case 0x1c: m_core->ntsr = value & 0x1'c6df; break;
 	case 0x1d: m_core->efr &= ~value; break; // ECR
 	case 0x1f: m_core->ierr = value; break;
 	default:
@@ -1237,10 +1246,16 @@ void tms320c674x_device::execute(insn const &i, u32 pce1, u32 next_pc)
 			branch(i.cst);
 			write(d, m_core->r[d] - 1);
 		}
+		else
+		{
+			m_core->int_block = m_core->cycle + 6;
+		}
 		break;
 	case dasm::OP_BPOS:
 		if (s32(m_core->r[d]) >= 0)
 			branch(i.cst);
+		else
+			m_core->int_block = m_core->cycle + 6;
 		break;
 
 	// moves
@@ -1779,7 +1794,7 @@ void tms320c674x_device::execute(insn const &i, u32 pce1, u32 next_pc)
 		break;
 	case dasm::OP_SSHVL: case dasm::OP_SSHVR:
 		{
-			s32 n = std::clamp<s32>(s32(src_a(i)), -32, 31);
+			s32 n = std::clamp<s32>(s32(src_a(i)), -31, 31);
 			if (i.op == dasm::OP_SSHVR)
 				n = -n;
 			s32 const v = s32(src_b(i));
@@ -1787,7 +1802,7 @@ void tms320c674x_device::execute(insn const &i, u32 pce1, u32 next_pc)
 			if (n >= 0)
 				r = s64(v) << n;
 			else
-				r = s64(v) >> std::min(-n, 31);
+				r = s64(v) >> -n;
 			write(d, saturate32(r, sat), 1);
 		}
 		break;
