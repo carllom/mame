@@ -145,6 +145,9 @@ private:
 	emu_timer *m_encoder_timer = nullptr;
 
 	u8 m_spi0_scs0 = 1;
+	u16 m_gp2_out = 0xffff;
+	u16 m_gp4_out = 0xffff;
+	u16 m_gp5_out = 0xffff;
 	bool m_selected[2] = { false, false };
 	bool m_lcd_reset = false;
 	u8 m_adc_byte = 0;
@@ -169,6 +172,9 @@ void ms100bt_state::machine_start()
 	}
 
 	save_item(NAME(m_spi0_scs0));
+	save_item(NAME(m_gp2_out));
+	save_item(NAME(m_gp4_out));
+	save_item(NAME(m_gp5_out));
 	save_item(NAME(m_selected));
 	save_item(NAME(m_lcd_reset));
 	save_item(NAME(m_adc_byte));
@@ -190,13 +196,9 @@ void ms100bt_state::machine_start()
 
 void ms100bt_state::update_selects()
 {
-	u16 const gp2 = m_maincpu->gpio_output(2);
-	u16 const gp4 = m_maincpu->gpio_output(4);
-	u16 const gp5 = m_maincpu->gpio_output(5);
-
 	// pin 9 is SPI0_SCS[0] or GP5[4], depending on PINMUX7[31:28]
-	bool const ic4 = (BIT(m_maincpu->pinmux(7), 28, 4) == 1) ? !m_spi0_scs0 : !BIT(gp5, 4);
-	bool const ic9 = !BIT(gp2, 7);
+	bool const ic4 = (BIT(m_maincpu->pinmux(7), 28, 4) == 1) ? !m_spi0_scs0 : !BIT(m_gp5_out, 4);
+	bool const ic9 = !BIT(m_gp2_out, 7);
 	bool const selected[2] = { ic4, ic9 };
 	for (u32 i = 0; i < 2; i++)
 	{
@@ -205,10 +207,10 @@ void ms100bt_state::update_selects()
 		m_selected[i] = selected[i];
 	}
 
-	m_lcd_reset = !BIT(gp4, 0);
-	m_lcdc->reset_w(BIT(gp4, 0));
+	m_lcd_reset = !BIT(m_gp4_out, 0);
+	m_lcdc->reset_w(BIT(m_gp4_out, 0));
 
-	bool const adc = !BIT(gp2, 10);
+	bool const adc = !BIT(m_gp2_out, 10);
 	if (adc && !m_adc_selected)
 		m_adc_byte = 0;
 	m_adc_selected = adc;
@@ -229,9 +231,9 @@ u32 ms100bt_state::spi0_transfer(u32 data, u32 bits)
 	}
 
 	// the LCD is write-only; GP2[5] is A0
-	if (!BIT(m_maincpu->gpio_output(5), 11) && !m_lcd_reset)
+	if (!BIT(m_gp5_out, 11) && !m_lcd_reset)
 	{
-		if (BIT(m_maincpu->gpio_output(2), 5))
+		if (BIT(m_gp2_out, 5))
 			m_lcdc->data_w(u8(data));
 		else
 			m_lcdc->control_w(u8(data));
@@ -385,9 +387,9 @@ void ms100bt_state::ms100bt(machine_config &config)
 	m_maincpu->set_i2c_write_callback(0, FUNC(ms100bt_state::mfi_write));
 	m_maincpu->set_i2c_read_callback(0, FUNC(ms100bt_state::mfi_read));
 	m_maincpu->spi_scs0(0).set([this] (int state) { m_spi0_scs0 = state; update_selects(); });
-	m_maincpu->gpio_out<2>().set([this] (u16 data) { update_selects(); });
-	m_maincpu->gpio_out<4>().set([this] (u16 data) { update_selects(); });
-	m_maincpu->gpio_out<5>().set([this] (u16 data) { update_selects(); });
+	m_maincpu->gpio_out<2>().set([this] (u16 data) { m_gp2_out = data; update_selects(); });
+	m_maincpu->gpio_out<4>().set([this] (u16 data) { m_gp4_out = data; update_selects(); });
+	m_maincpu->gpio_out<5>().set([this] (u16 data) { m_gp5_out = data; update_selects(); });
 
 	for (auto &flash : m_flash)
 	{
