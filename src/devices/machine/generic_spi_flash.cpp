@@ -36,6 +36,7 @@ void generic_spi_flash_device::device_start()
 	save_item(NAME(m_spi_state_step));
 	save_item(NAME(m_spi_statusreg));
 	save_item(NAME(m_spi_configreg));
+	save_item(NAME(m_write_done));
 	save_item(NAME(m_bitbang_cs));
 	save_item(NAME(m_bitbang_sck));
 	save_item(NAME(m_bitbang_si));
@@ -47,6 +48,7 @@ void generic_spi_flash_device::device_start()
 	m_spi_statusreg = 0;
 	m_spi_configreg = 0;
 	m_spi_state_step = 0;
+	m_write_done = false;
 }
 
 void generic_spi_flash_device::device_reset()
@@ -55,6 +57,7 @@ void generic_spi_flash_device::device_reset()
 	m_spi_state = 0;
 	m_spi_latch = 0;
 	m_spi_state_step = 0;
+	m_write_done = false;
 	m_bitbang_cs = 1;
 	m_bitbang_sck = 0;
 	m_bitbang_si = 1;
@@ -231,6 +234,23 @@ u8 generic_spi_flash_device::next_bitbang_byte() const
 	return 0xff;
 }
 
+void generic_spi_flash_device::set_ready()
+{
+	end_command();
+	m_spi_state = READY_FOR_COMMAND;
+	m_spi_state_step = 0;
+}
+
+void generic_spi_flash_device::end_command()
+{
+	// page program and erase clear the write enable latch when they complete
+	if (m_write_done)
+	{
+		m_spi_statusreg &= ~0x02;
+		m_write_done = false;
+	}
+}
+
 void generic_spi_flash_device::cs_w(int state)
 {
 	state = state ? 1 : 0;
@@ -238,6 +258,8 @@ void generic_spi_flash_device::cs_w(int state)
 		return;
 
 	m_bitbang_cs = state;
+	if (state)
+		end_command();
 	m_spi_state = READY_FOR_COMMAND;
 	m_spi_state_step = 0;
 	m_bitbang_input = 0;
@@ -370,6 +392,7 @@ void generic_spi_flash_device::process_write_command(u8 data)
 			// programming can only clear bits; erasing sets them again
 			LOGMASKED(LOG_SPI, "Write SPI data %02x at %08x\n", data, m_spi_addr);
 			m_spiptr[(m_spi_addr++) & (m_length - 1)] &= data;
+			m_write_done = true;
 		}
 		else
 		{
@@ -400,6 +423,7 @@ void generic_spi_flash_device::process_sector_erase_command(u8 data)
 		{
 			LOGMASKED(LOG_SPI, "SPI erase %05x bytes at %08x\n", size, base);
 			std::fill_n(&m_spiptr[base], size, 0xff);
+			m_write_done = true;
 		}
 		else
 		{
