@@ -204,11 +204,11 @@ void tms320c674x_device::device_start()
 	state_add(C6X_NRP, "NRP", m_core->nrp);
 	state_add<u32>(C6X_TSR, "TSR",
 			[this] () { return (m_core->tsr & ~1U) | BIT(m_core->csr, 0); },
-			[this] (u32 value) { m_core->tsr = value & ~1U; m_core->csr = (m_core->csr & ~1U) | (value & 1); });
+			[this] (u32 value) { m_core->tsr = value & 0xc6de; m_core->csr = (m_core->csr & ~1U) | (value & 1); });
 	state_add<u32>(C6X_ITSR, "ITSR",
 			[this] () { return (m_core->itsr & ~1U) | BIT(m_core->csr, 1); },
 			[this] (u32 value) { m_core->itsr = value & 0xc6de; m_core->csr = (m_core->csr & ~2U) | ((value & 1) << 1); });
-	state_add(C6X_NTSR, "NTSR", m_core->ntsr).mask(0x1'c6df);
+	state_add(C6X_NTSR, "NTSR", m_core->ntsr).mask(0x1'c6df).formatstr("%08X");
 	state_add(C6X_EFR, "EFR", m_core->efr);
 	state_add(C6X_IERR, "IERR", m_core->ierr);
 	state_add(C6X_ILC, "ILC", m_core->ilc);
