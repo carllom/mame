@@ -164,8 +164,8 @@ void tms320c6745_spi_device::transfer(u16 data)
 
 	u32 const fmt = m_fmt[BIT(m_dat1, 24, 2)];
 	u32 bits = fmt & 0x1f;
-	if (bits < 2)
-		bits = 16;
+	if ((bits < 2) || (bits > 16))
+		bits = 16; // reserved lengths
 
 	// SCS0 takes the CSNR level for the transfer when it's a functional pin
 	if (BIT(m_pc[0], 0))

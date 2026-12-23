@@ -20,6 +20,7 @@
 #include "tms320c6745_edma.h"
 
 #include <algorithm>
+#include <bit>
 
 #define LOG_XFER (1U << 1)
 
@@ -55,7 +56,7 @@ tms320c6745_edma_device::tms320c6745_edma_device(machine_config const &mconfig, 
 	m_space(*this, finder_base::DUMMY_TAG, -1),
 	m_region_irq_cb(*this),
 	m_error_irq_cb(*this),
-	m_er(0), m_eer(0), m_cer(0), m_ser(0), m_ier(0), m_ipr(0), m_emr(0),
+	m_er(0), m_esr(0), m_eer(0), m_cer(0), m_ser(0), m_ier(0), m_ipr(0), m_emr(0),
 	m_qer(0), m_qeer(0), m_qemr(0), m_ccerr(0),
 	m_drae{}, m_qrae{}, m_qchmap{}, m_dmaqnum{},
 	m_qdmaqnum(0), m_quepri(0), m_irq_state(0),
@@ -67,6 +68,7 @@ tms320c6745_edma_device::tms320c6745_edma_device(machine_config const &mconfig, 
 void tms320c6745_edma_device::device_start()
 {
 	save_item(NAME(m_er));
+	save_item(NAME(m_esr));
 	save_item(NAME(m_eer));
 	save_item(NAME(m_cer));
 	save_item(NAME(m_ser));
@@ -89,7 +91,7 @@ void tms320c6745_edma_device::device_start()
 
 void tms320c6745_edma_device::device_reset()
 {
-	m_er = m_eer = m_cer = m_ser = m_ier = m_ipr = m_emr = 0;
+	m_er = m_esr = m_eer = m_cer = m_ser = m_ier = m_ipr = m_emr = 0;
 	m_qer = m_qeer = m_qemr = m_ccerr = 0;
 	std::fill(std::begin(m_drae), std::end(m_drae), 0);
 	std::fill(std::begin(m_qrae), std::end(m_qrae), 0);
@@ -178,6 +180,7 @@ u32 tms320c6745_edma_device::channel_r(offs_t offset, u32 mask)
 	switch (offset)
 	{
 	case ER: return m_er & mask;
+	case ESR: return m_esr & mask;
 	case CER: return m_cer & mask;
 	case EER: return m_eer & mask;
 	case SER: return m_ser & mask;
@@ -196,12 +199,7 @@ void tms320c6745_edma_device::channel_w(offs_t offset, u32 data, u32 mask)
 	switch (offset)
 	{
 	case ECR: m_er &= ~data; break;
-	case ESR:
-		// manual trigger
-		for (u32 ch = 0; ch < CHANNELS; ch++)
-			if (BIT(data, ch))
-				trigger(ch, false, ch);
-		break;
+	case ESR: m_esr |= data; process_events(); break; // manual trigger
 	case EECR: m_eer &= ~data; break;
 	case EESR: m_eer |= data; process_events(); break;
 	case SECR: m_ser &= ~data; break;
@@ -231,8 +229,10 @@ void tms320c6745_edma_device::param_w(offs_t offset, u32 data, u32 mem_mask)
 	for (u32 q = 0; q < QCHANNELS; q++)
 	{
 		if (BIT(m_qeer, q) && (BIT(m_qchmap[q], 5, 9) == set) && (BIT(m_qchmap[q], 2, 3) == word))
-			trigger(set, true, q);
+			m_qer |= 1U << q;
 	}
+	if (m_qer)
+		process_events();
 }
 
 void tms320c6745_edma_device::event(u32 channel)
@@ -251,17 +251,39 @@ void tms320c6745_edma_device::event(u32 channel)
 
 void tms320c6745_edma_device::process_events()
 {
+	// one transfer at a time: events raised by a transfer (peripheral, chained, QDMA) wait for it to end
 	if (m_busy)
 		return;
-	u32 const pending = m_er & m_eer;
-	for (u32 ch = 0; ch < CHANNELS; ch++)
+	m_busy = true;
+	while (true)
 	{
-		if (BIT(pending, ch))
+		// DMA channels before QDMA channels, lowest number first
+		u32 const dma = (m_er & m_eer) | m_esr | m_cer;
+		if (dma)
 		{
-			m_er &= ~(1U << ch);
+			u32 const ch = std::countr_zero(dma);
+			u32 const bit = 1U << ch;
+			if (m_er & m_eer & bit)
+				m_er &= ~bit;
+			else if (m_esr & bit)
+				m_esr &= ~bit;
+			else
+				m_cer &= ~bit;
 			trigger(ch, false, ch);
+			continue;
 		}
+
+		u32 const qdma = m_qer & m_qeer;
+		if (qdma)
+		{
+			u32 const q = std::countr_zero(qdma);
+			m_qer &= ~(1U << q);
+			trigger(BIT(m_qchmap[q], 5, 9), true, q);
+			continue;
+		}
+		break;
 	}
+	m_busy = false;
 }
 
 void tms320c6745_edma_device::trigger(u32 set, bool qdma, u32 channel)
@@ -285,8 +307,6 @@ void tms320c6745_edma_device::trigger(u32 set, bool qdma, u32 channel)
 	u32 const tcc = BIT(opt, 12, 6);
 	bool const sam = BIT(opt, 0);
 	bool const dam = BIT(opt, 1);
-
-	m_busy = true;
 
 	auto const copy_array = [this, acnt, sam, dam, opt] (u32 s, u32 d)
 	{
@@ -385,9 +405,6 @@ void tms320c6745_edma_device::trigger(u32 set, bool qdma, u32 channel)
 		completion(tcc, BIT(opt, 20), BIT(opt, 22));
 	else
 		completion(tcc, BIT(opt, 21), BIT(opt, 23));
-
-	m_busy = false;
-	process_events();
 }
 
 void tms320c6745_edma_device::completion(u32 tcc, bool interrupt, bool chain)
@@ -400,7 +417,7 @@ void tms320c6745_edma_device::completion(u32 tcc, bool interrupt, bool chain)
 		update_interrupts(false);
 	}
 	if (chain)
-		trigger(tcc, false, tcc); // chained event, serviced at once
+		m_cer |= 1U << tcc; // chained event
 }
 
 void tms320c6745_edma_device::update_interrupts(bool force)

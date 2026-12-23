@@ -149,8 +149,10 @@ void tms320c6745_timer_device::update(u32 n)
 	m_start[n] = machine().time();
 	m_base[n] = chained() ? ((u64(m_tim[1]) << 32) | m_tim[0]) : m_tim[n];
 	u64 const prd = period(n);
-	u64 const remaining = (m_base[n] <= prd) ? (prd - m_base[n] + 1) : 1;
-	m_timer[n]->adjust(attotime::from_ticks(remaining * prescale(n), clock()), n);
+	u64 const remaining = (m_base[n] <= prd) ? (prd - m_base[n]) : 0; // ticks to the period match, less one
+	if (remaining == ~u64(0))
+		return; // a full 64-bit count never ends in emulated time
+	m_timer[n]->adjust(attotime::from_ticks((remaining + 1) * prescale(n), clock()), n);
 }
 
 TIMER_CALLBACK_MEMBER(tms320c6745_timer_device::period_expired)

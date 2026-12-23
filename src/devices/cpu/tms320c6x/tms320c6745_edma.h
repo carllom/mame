@@ -55,6 +55,7 @@ private:
 	devcb_write_line m_error_irq_cb;
 
 	u32 m_er;
+	u32 m_esr;
 	u32 m_eer;
 	u32 m_cer;
 	u32 m_ser;

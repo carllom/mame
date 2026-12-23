@@ -167,14 +167,9 @@ void tms320c674x_device::device_start()
 	if (m_enable_drc)
 		drc_find_fast_ram();
 
-	// every write (CPU, DMA, debugger) marks its code page so decoded code is redone
-	space(AS_PROGRAM).install_write_tap(
-			0x0000'0000, 0xffff'ffff,
-			"code",
-			[this] (offs_t offset, u32 &data, u32 mem_mask) { code_written(offset); },
-			&m_code_tap);
+	install_code_tap();
 	if (m_enable_drc)
-		space(AS_PROGRAM).add_change_notifier([this] (read_or_write mode) { m_drc_map_changed = true; });
+		m_drc_map_subscription = space(AS_PROGRAM).add_change_notifier([this] (read_or_write mode) { m_drc_map_changed = true; });
 
 	space(AS_PROGRAM).cache(m_cache);
 	space(AS_PROGRAM).specific(m_program);
@@ -579,6 +574,16 @@ u32 const *tms320c674x_device::code_gen(u32 address)
 	return &gen[BIT(address, CODE_PAGE_SHIFT, 24 - CODE_PAGE_SHIFT)];
 }
 
+void tms320c674x_device::install_code_tap()
+{
+	// every write (CPU, DMA, debugger) marks its code page so decoded code is redone
+	m_code_tap = space(AS_PROGRAM).install_write_tap(
+			0x0000'0000, 0xffff'ffff,
+			"code",
+			[this] (offs_t offset, u32 &data, u32 mem_mask) { code_written(offset); },
+			&m_code_tap);
+}
+
 void tms320c674x_device::code_written(offs_t address)
 {
 	u32 *const gen = m_code_gen[code_region(address)].get();
@@ -887,10 +892,10 @@ void tms320c674x_device::write_control(u32 crlo, u32 value)
 	switch (crlo)
 	{
 	case 0x00: m_core->amr = value; break;
-	case 0x01: m_core->csr = (m_core->csr & 0xffff'0100) | (value & 0x0000'feff); break;
+	case 0x01: m_core->csr = (m_core->csr & 0xffff'0100) | (value & 0x0000'fcff) | (m_core->csr & value & 0x0000'0200); break; // SAT can only be cleared
 	case 0x02: m_core->ifr |= value & 0xfff0; break;      // ISR
 	case 0x03: m_core->ifr &= ~(value & 0xfff0); break;   // ICR
-	case 0x04: m_core->ier = (value & 0xfff2) | 1; break;
+	case 0x04: m_core->ier = (value & 0xfff2) | (m_core->ier & 0x0002) | 1; break; // NMIE can only be set
 	case 0x05: m_core->istp = value & 0xffff'fc00; break;
 	case 0x06: m_core->irp = value; break;
 	case 0x07: m_core->nrp = value; break;
@@ -1207,6 +1212,7 @@ void tms320c674x_device::execute(insn const &i, u32 pce1, u32 next_pc)
 		break;
 	case dasm::OP_RINT:
 		m_core->csr = (m_core->csr & ~1U) | BIT(m_core->tsr, 1);
+		m_core->tsr &= ~2U;
 		m_core->irq_poll = 1;
 		break;
 	case dasm::OP_SPLOOP: case dasm::OP_SPLOOPD: case dasm::OP_SPLOOPW:
@@ -1672,9 +1678,9 @@ void tms320c674x_device::execute(insn const &i, u32 pce1, u32 next_pc)
 			write(d, r, 1);
 		}
 		break;
-	case dasm::OP_MPYI: write(d, u32(s32(src_a(i)) * s32(src_b(i))), 8); break;
+	case dasm::OP_MPYI: write(d, src_a(i) * src_b(i), 8); break;
 	case dasm::OP_MPYID: write_dp(d, u64(s64(s32(src_a(i))) * s32(src_b(i))), 9); break;
-	case dasm::OP_MPY32: write(d, u32(s32(src_a(i)) * s32(src_b(i))), 3); break;
+	case dasm::OP_MPY32: write(d, src_a(i) * src_b(i), 3); break;
 	case dasm::OP_MPY32_64: write_pair(d, u64(s64(s32(src_a(i))) * s32(src_b(i))), 3); break;
 	case dasm::OP_MPY32U: write_pair(d, u64(src_a(i)) * src_b(i), 3); break;
 	case dasm::OP_MPY32US: write_pair(d, u64(s64(src_a(i)) * s32(src_b(i))), 3); break;
@@ -1736,7 +1742,7 @@ void tms320c674x_device::execute(insn const &i, u32 pce1, u32 next_pc)
 			write_pair(d, (u64((p[3] << 16) | p[2]) << 32) | ((p[1] << 16) | p[0]), 3);
 		}
 		break;
-	case dasm::OP_DOTP2: write(d, shi16(src_a(i)) * shi16(src_b(i)) + slo16(src_a(i)) * slo16(src_b(i)), 3); break;
+	case dasm::OP_DOTP2: write(d, u32(shi16(src_a(i)) * shi16(src_b(i))) + u32(slo16(src_a(i)) * slo16(src_b(i))), 3); break;
 	case dasm::OP_DOTP2_LL: write_pair(d, u64(s64(shi16(src_a(i)) * shi16(src_b(i))) + s64(slo16(src_a(i)) * slo16(src_b(i)))), 3); break;
 	case dasm::OP_DOTPN2: write(d, shi16(src_a(i)) * shi16(src_b(i)) - slo16(src_a(i)) * slo16(src_b(i)), 3); break;
 	case dasm::OP_DOTPRSU2:

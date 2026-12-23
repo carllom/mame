@@ -439,11 +439,15 @@ struct tms320c674x_device::drc_funcs
 				core.pc = target;
 				core.nop_cycles = 0;
 			}
-			else
+			else if (core.branches < BRANCH_SLOTS)
 			{
 				core.branch_when[core.branches] = core.drc_base + b.landing;
 				core.branch_target[core.branches] = target;
 				core.branches++;
+			}
+			else
+			{
+				cpu.logerror("too many branches in flight at %08x\n", core.pc);
 			}
 		}
 
@@ -548,16 +552,18 @@ void tms320c674x_device::drc_abandon()
 
 void tms320c674x_device::execute_run_drc()
 {
-	// a changed memory map invalidates the RAM pointers
-	if (m_drc_map_changed)
-	{
-		m_drc_map_changed = false;
-		m_fast_ram.clear();
-		drc_flush_cache();
-	}
-
 	while (m_core->icount > 0)
 	{
+		// handlers or taps installed since the RAM ranges were found must not be bypassed
+		if (m_drc_map_changed)
+		{
+			m_code_tap.remove();
+			drc_find_fast_ram();
+			install_code_tap();
+			m_drc_map_changed = false; // reinstalling the code tap notifies too
+			drc_flush_cache();
+		}
+
 		uml::code_handle *entry = m_entry;
 		if (m_drc_suspended && drc_resume())
 		{
@@ -2394,18 +2400,25 @@ bool tms320c674x_device::drc_insn(drcuml_block &block, drc_compiler &c, drc_pack
 
 	case dasm::OP_SPINT: case dasm::OP_SPTRUNC:
 		{
-			// the host gives 0x8000'0000 for NaN and out of range, but positive overflow and NaN saturate high
+			// UML leaves NaN and out of range results to the host, so only magnitudes below 2^31 are converted
+			code_label const convert = c.label();
 			code_label const done = c.label();
 			drc_sp_in(block, I1, drc_reg(i.b));
+			UML_AND(block, I2, I1, 0x7fff'ffff);
+			UML_CMP(block, I2, 0x4f00'0000);
+			UML_JMPc(block, COND_B, convert);
+
+			// NaN and positive overflow saturate high, negative overflow low
+			UML_MOV(block, I0, 0x7fff'ffff);
+			UML_CMP(block, I2, 0x7f80'0000);
+			UML_JMPc(block, COND_A, done);
+			UML_TEST(block, I1, 0x8000'0000);
+			UML_MOVc(block, COND_NZ, I0, 0x8000'0000);
+			UML_JMP(block, done);
+
+			UML_LABEL(block, convert);
 			UML_FSCOPYI(block, F0, I1);
 			UML_FSTOINT(block, I0, F0, SIZE_DWORD, (i.op == dasm::OP_SPINT) ? ROUND_ROUND : ROUND_TRUNC);
-			UML_CMP(block, I0, 0x8000'0000);
-			UML_JMPc(block, COND_NE, done);
-			UML_AND(block, I2, I1, 0x7fff'ffff);
-			UML_CMP(block, I2, 0x7f80'0000);
-			UML_MOVc(block, COND_A, I0, 0x7fff'ffff);
-			UML_TEST(block, I1, 0x8000'0000);
-			UML_MOVc(block, COND_Z, I0, 0x7fff'ffff);
 			UML_LABEL(block, done);
 			UML_MOV(block, drc_dest(block, c, p, d, 3), I0);
 		}

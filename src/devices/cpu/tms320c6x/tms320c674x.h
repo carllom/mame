@@ -246,6 +246,7 @@ private:
 	static u32 ep_index(u32 pc);
 	static u32 code_region(u32 address);
 	u32 const *code_gen(u32 address);
+	void install_code_tap();
 	void code_written(offs_t address);
 	void flush_ep_cache();
 	void execute(insn const &i, u32 pce1, u32 next_pc);
@@ -413,6 +414,7 @@ private:
 	uml::code_handle *m_write16;
 	uml::code_handle *m_write32;
 	uml::code_handle *m_write32u;
+	util::notifier_subscription m_drc_map_subscription;
 	bool m_drc_map_changed;
 	drc_suspend const *m_drc_suspended; // where the last time slice ended in a compiled loop
 	u32 m_drc_next_resume;
