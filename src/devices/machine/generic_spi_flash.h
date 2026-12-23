@@ -25,11 +25,8 @@ public:
 	void si_w(int state);
 	int so_r() const;
 
-	void set_ready()
-	{
-		m_spi_state = READY_FOR_COMMAND;
-		m_spi_state_step = 0;
-	}
+	// end of a command, from chip select
+	void set_ready();
 
 	void write(u8 data);
 
@@ -88,6 +85,8 @@ private:
 
 		COMMAND_B9_DP = 0xb9,
 
+		COMMAND_D8_BE = 0xd8,
+
 		COMMAND_EB_4READ = 0xeb,
 
 		COMMAND_EC_UNKNOWN = 0xec,
@@ -107,6 +106,7 @@ private:
 	void process_status_rdid_command(u8 data);
 	void process_config_read_command(u8 data);
 	u8 next_bitbang_byte() const;
+	void end_command();
 
 	u32 m_spi_addr;
 	u8 m_spi_state;
@@ -114,6 +114,7 @@ private:
 	u8 m_spi_state_step;
 	u8 m_spi_statusreg;
 	u8 m_spi_configreg;
+	bool m_write_done;      // a page program or erase ran, so WEL clears when the command ends
 	u8 m_bitbang_cs;
 	u8 m_bitbang_sck;
 	u8 m_bitbang_si;
