@@ -823,13 +823,9 @@ bool tms320c674x_device::drc_compilable(ep_cache_entry const &e, drc_compiler co
 		case dasm::OP_SWE: case dasm::OP_SWENR:
 			return false;
 
-		case dasm::OP_B: case dasm::OP_B_REG: case dasm::OP_B_IRP: case dasm::OP_B_NRP:
-		case dasm::OP_BNOP: case dasm::OP_BNOP_REG: case dasm::OP_BDEC: case dasm::OP_BPOS:
-		case dasm::OP_CALLP:
-			branches++;
-			break;
-
 		default:
+			if (is_branch(e.ep[n]))
+				branches++;
 			break;
 		}
 	}
