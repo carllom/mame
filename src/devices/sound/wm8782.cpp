@@ -61,7 +61,7 @@ void wm8782_device::sound_stream_update(sound_stream &stream)
 {
 	if (!stream.samples())
 		return;
-	for (unsigned ch = 0; ch < 2; ch++)
+	for (u32 ch = 0; ch < 2; ch++)
 	{
 		double const sample = std::clamp<double>(stream.get(ch, stream.samples() - 1), -1.0, 1.0);
 		m_current[ch] = std::clamp<s32>(s32(std::lround(sample * 0x80'0000)), -0x80'0000, 0x7f'ffff);

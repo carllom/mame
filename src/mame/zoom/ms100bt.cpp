@@ -60,10 +60,9 @@
       converts FLST_SEQ.ZDT to its newer format on first boot.
 
     TODO:
-    - the rest of the TMS320C6745 (core, peripherals)
     - GP4[14] is polled with the switches; what drives it is unknown
     - the ON/OFF LED
-    - audio input: how the jack reaches the two ADCs
+    - audio input: the gains of the two ADC channels the firmware uses
     - the analog output stage and levels
     - battery ADC on SPI1
     - Bluetooth module
@@ -149,7 +148,6 @@ private:
 	u16 m_gp4_out = 0xffff;
 	u16 m_gp5_out = 0xffff;
 	bool m_selected[2] = { false, false };
-	bool m_lcd_reset = false;
 	u8 m_adc_byte = 0;
 	bool m_adc_selected = false;
 	u8 m_mfi_reg[0x100] = { };
@@ -176,7 +174,6 @@ void ms100bt_state::machine_start()
 	save_item(NAME(m_gp4_out));
 	save_item(NAME(m_gp5_out));
 	save_item(NAME(m_selected));
-	save_item(NAME(m_lcd_reset));
 	save_item(NAME(m_adc_byte));
 	save_item(NAME(m_adc_selected));
 	save_item(NAME(m_mfi_reg));
@@ -207,7 +204,6 @@ void ms100bt_state::update_selects()
 		m_selected[i] = selected[i];
 	}
 
-	m_lcd_reset = !BIT(m_gp4_out, 0);
 	m_lcdc->reset_w(BIT(m_gp4_out, 0));
 
 	bool const adc = !BIT(m_gp2_out, 10);
@@ -231,7 +227,7 @@ u32 ms100bt_state::spi0_transfer(u32 data, u32 bits)
 	}
 
 	// the LCD is write-only; GP2[5] is A0
-	if (!BIT(m_gp5_out, 11) && !m_lcd_reset)
+	if (!BIT(m_gp5_out, 11))
 	{
 		if (BIT(m_gp2_out, 5))
 			m_lcdc->data_w(u8(data));
@@ -414,15 +410,17 @@ void ms100bt_state::ms100bt(machine_config &config)
 
 	ST7565(config, m_lcdc);
 
-	// McASP0 runs the codecs as I2S at 44.1 kHz: AXR4 and AXR5 in, AXR6 out.
-	// With a moderate input level only the ADC on AXR5 makes a difference.
-	// TODO: which ADC is on which serializer, and how the input stage feeds
-	// them (gains, the firmware's use of the AXR4 ADC)
+	// McASP0 runs the codecs as I2S at 44.1 kHz: AXR4 and AXR5 in, AXR6 out
 	m_maincpu->mcasp_axr_r<4>(0).set(m_codec_adc[0], FUNC(wm8782_device::data_r));
 	m_maincpu->mcasp_axr_r<5>(0).set(m_codec_adc[1], FUNC(wm8782_device::data_r));
 	m_maincpu->mcasp_axr_w<6>(0).set(m_dac, FUNC(pcm5101_device::data_w));
 
 	// the mono input jack, to every ADC channel for now
+	// TODO: the input stage feeds the AXR5 ADC at two gains. The firmware
+	// takes its left channel, about 27 dB hotter than the right, below about
+	// -30 dBFS on the right, and the right channel above; it ignores the AXR4
+	// ADC. Until the gain ratio is known, every channel gets the same level,
+	// so quiet input comes out about 27 dB low.
 	microphone_device &input = MICROPHONE(config, "input", 1);
 	input.front_center();
 	for (auto &adc : m_codec_adc)
@@ -466,13 +464,13 @@ INPUT_PORTS_START(ms100bt)
 	PORT_BIT(0x4000, IP_ACTIVE_LOW, IPT_OTHER) PORT_NAME("Unknown (GP4[14])") PORT_CHANGED_MEMBER(DEVICE_SELF, FUNC(ms100bt_state::input_changed), 0)
 
 	PORT_START("ENC0")
-	PORT_BIT(0xff, 0x00, IPT_DIAL) PORT_NAME("Knob 1") PORT_SENSITIVITY(50) PORT_KEYDELTA(1) PORT_CODE_DEC(KEYCODE_Q) PORT_CODE_INC(KEYCODE_W)
+	PORT_BIT(0xff, 0x00, IPT_DIAL) PORT_NAME("Knob 1") PORT_SENSITIVITY(50) PORT_KEYDELTA(1)
 
 	PORT_START("ENC1")
-	PORT_BIT(0xff, 0x00, IPT_DIAL) PORT_NAME("Knob 2") PORT_SENSITIVITY(50) PORT_KEYDELTA(1) PORT_CODE_DEC(KEYCODE_A) PORT_CODE_INC(KEYCODE_S) PORT_PLAYER(2)
+	PORT_BIT(0xff, 0x00, IPT_DIAL) PORT_NAME("Knob 2") PORT_SENSITIVITY(50) PORT_KEYDELTA(1) PORT_PLAYER(2)
 
 	PORT_START("ENC2")
-	PORT_BIT(0xff, 0x00, IPT_DIAL) PORT_NAME("Knob 3") PORT_SENSITIVITY(50) PORT_KEYDELTA(1) PORT_CODE_DEC(KEYCODE_Z) PORT_CODE_INC(KEYCODE_X) PORT_PLAYER(3)
+	PORT_BIT(0xff, 0x00, IPT_DIAL) PORT_NAME("Knob 3") PORT_SENSITIVITY(50) PORT_KEYDELTA(1) PORT_PLAYER(3)
 INPUT_PORTS_END
 
 
@@ -480,11 +478,11 @@ ROM_START(ms100bt)
 	// boot program 1.00 at 0x000000, system program 1.30 at 0x0a0000,
 	// preset store at 0x1b7000-0x1dafff, factory preset bank at 0x1fd400
 	ROM_REGION(0x400000, "ic4", 0)
-	ROM_LOAD("pm25lq032.ic4", 0x000000, 0x400000, CRC(b0f21562) SHA1(3e91a634f45a3f760bb763f85f63edb7df2108ab))
+	ROM_LOAD("pm25lq032.ic4", 0x000000, 0x400000, BAD_DUMP CRC(b0f21562) SHA1(3e91a634f45a3f760bb763f85f63edb7df2108ab)) // rebuilt factory state
 
 	// flash filesystem: effect modules and the effect list
 	ROM_REGION(0x400000, "ic9", 0)
-	ROM_LOAD("pm25lq032.ic9", 0x000000, 0x400000, CRC(23dbf587) SHA1(591b601533c374dcd8dcaa929f6ddca372f0e7c8))
+	ROM_LOAD("pm25lq032.ic9", 0x000000, 0x400000, BAD_DUMP CRC(23dbf587) SHA1(591b601533c374dcd8dcaa929f6ddca372f0e7c8)) // rebuilt factory state
 ROM_END
 
 } // anonymous namespace

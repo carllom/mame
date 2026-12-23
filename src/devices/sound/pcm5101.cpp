@@ -61,6 +61,6 @@ void pcm5101_device::data_w(offs_t offset, u32 data)
 
 void pcm5101_device::sound_stream_update(sound_stream &stream)
 {
-	for (unsigned ch = 0; ch < 2; ch++)
+	for (u32 ch = 0; ch < 2; ch++)
 		stream.fill(ch, sound_stream::sample_t(m_output[ch] * (1.0 / 0x8000'0000)));
 }
