@@ -2095,7 +2095,8 @@ u64 tms320c674x_device::drc_reads(insn const &i)
 	case dasm::OP_MVC_TO:
 		return r | reg_bit(i.b);
 
-	case dasm::OP_ABSSP: case dasm::OP_INTSP: case dasm::OP_SPINT: case dasm::OP_SPTRUNC: case dasm::OP_SPDP: case dasm::OP_MVD:
+	case dasm::OP_ABSSP: case dasm::OP_INTSP: case dasm::OP_INTSPU: case dasm::OP_SPINT: case dasm::OP_SPTRUNC: case dasm::OP_SPDP: case dasm::OP_MVD:
+	case dasm::OP_NORM:
 		return r | reg_bit(i.b);
 
 	case dasm::OP_DPSP:
@@ -2254,7 +2255,7 @@ bool tms320c674x_device::drc_insn(drcuml_block &block, drc_compiler &c, drc_pack
 	case dasm::OP_STB: case dasm::OP_STH: case dasm::OP_STW: case dasm::OP_STNW: case dasm::OP_STDW: case dasm::OP_STNDW:
 	case dasm::OP_ADDSP: case dasm::OP_SUBSP: case dasm::OP_MPYSP:
 	case dasm::OP_CMPEQSP: case dasm::OP_CMPGTSP: case dasm::OP_CMPLTSP:
-	case dasm::OP_ABSSP: case dasm::OP_INTSP: case dasm::OP_SPINT: case dasm::OP_SPTRUNC:
+	case dasm::OP_ABSSP: case dasm::OP_INTSP: case dasm::OP_INTSPU: case dasm::OP_SPINT: case dasm::OP_SPTRUNC:
 	case dasm::OP_SPDP: case dasm::OP_DPSP: case dasm::OP_ADDDP: case dasm::OP_SUBDP: case dasm::OP_MPYDP: case dasm::OP_MPYSPDP:
 	case dasm::OP_CMPEQDP: case dasm::OP_CMPGTDP: case dasm::OP_CMPLTDP:
 	case dasm::OP_SMPY32: case dasm::OP_SADD: case dasm::OP_SSUB: case dasm::OP_SSHL: case dasm::OP_MVD:
@@ -2270,7 +2271,7 @@ bool tms320c674x_device::drc_insn(drcuml_block &block, drc_compiler &c, drc_pack
 	case dasm::OP_MPYLI: case dasm::OP_MPYHI: case dasm::OP_MPYLIR: case dasm::OP_MPYHIR:
 	case dasm::OP_ADD_IIL: case dasm::OP_ADD_IL: case dasm::OP_ADDU_IIL: case dasm::OP_ADDU_IL:
 	case dasm::OP_SUB_IIL: case dasm::OP_SUB_IL: case dasm::OP_SUBU_IIL: case dasm::OP_SADD_L: case dasm::OP_SSUB_L:
-	case dasm::OP_ROTL: case dasm::OP_RCPSP: case dasm::OP_RSQRSP:
+	case dasm::OP_ROTL: case dasm::OP_RCPSP: case dasm::OP_RSQRSP: case dasm::OP_NORM:
 		break;
 	case dasm::OP_MVC_FROM:
 		if ((i.cst >= 32) || !BIT(MVC_FROM_NATIVE, i.cst))
@@ -2780,6 +2781,15 @@ bool tms320c674x_device::drc_insn(drcuml_block &block, drc_compiler &c, drc_pack
 		UML_MOV(block, drc_dest(c, p, d, 0), I0);
 		break;
 
+	case dasm::OP_NORM:
+		// redundant sign bits: leading zeros of the value XORed with its sign, less one
+		UML_MOV(block, I0, drc_reg(i.b));
+		UML_SAR(block, I1, I0, 31);
+		UML_XOR(block, I0, I0, I1);
+		UML_LZCNT(block, I0, I0);
+		UML_SUB(block, drc_dest(c, p, d, 0), I0, 1);
+		break;
+
 	case dasm::OP_SUBC:
 		{
 			code_label const less = c.label();
@@ -2959,8 +2969,7 @@ bool tms320c674x_device::drc_insn(drcuml_block &block, drc_compiler &c, drc_pack
 		UML_FSCOPYI(block, F1, I0);
 		if (i.op == dasm::OP_RSQRSP)
 			UML_FSSQRT(block, F1, F1);
-		UML_MOV(block, I1, 0x3f80'0000); // 1.0
-		UML_FSCOPYI(block, F0, I1);
+		UML_FSFRINT(block, F0, 1, SIZE_DWORD);
 		UML_FSDIV(block, F0, F0, F1);
 		UML_ICOPYFS(block, I0, F0);
 		drc_sp_out(block, I0);
@@ -2975,6 +2984,16 @@ bool tms320c674x_device::drc_insn(drcuml_block &block, drc_compiler &c, drc_pack
 
 	case dasm::OP_INTSP:
 		UML_FSFRINT(block, F0, drc_reg(i.b), SIZE_DWORD);
+		UML_ICOPYFS(block, I0, F0);
+		drc_sp_out(block, I0);
+		UML_MOV(block, drc_dest(c, p, d, 3), I0);
+		break;
+
+	case dasm::OP_INTSPU:
+		// zero-extended to 64 bits, so it converts as unsigned
+		UML_MOV(block, I0, drc_reg(i.b));
+		UML_DAND(block, I0, I0, 0xffff'ffffU);
+		UML_FSFRINT(block, F0, I0, SIZE_QWORD);
 		UML_ICOPYFS(block, I0, F0);
 		drc_sp_out(block, I0);
 		UML_MOV(block, drc_dest(c, p, d, 3), I0);
