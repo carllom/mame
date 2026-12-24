@@ -74,6 +74,7 @@ constexpr u32 MAX_BLOCK_PACKETS = 64;
 constexpr u32 BLOCK_SIZE = 65536;           // UML instructions in a block
 constexpr u32 BLOCK_PACKET_ESTIMATE = 32;   // more than an execute packet takes, besides its instructions
 constexpr u32 BLOCK_INSN_ESTIMATE = 64;     // more than an instruction takes
+constexpr u32 CSR_SAT = 1U << 9;
 constexpr u32 TSR_SPLX = 1U << 14;
 
 constexpr u64 reg_bit(u32 r) { return u64(1) << r; }
@@ -86,10 +87,12 @@ constexpr u32 control_bits(std::initializer_list<u32> regs)
 	return result;
 }
 
-// control registers MVC has generated code for: HPEINT, PCE1 and registers that don't exist are left to the interpreter
+// control registers MVC reads with generated code: reads of HPEINT, PCE1 and registers that don't exist are left to the interpreter
 constexpr u32 MVC_FROM_NATIVE = control_bits({
 		0x00, 0x01, 0x02, 0x04, 0x06, 0x07, 0x0a, 0x0b, 0x0d, 0x0e, 0x0f, 0x11,
 		0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x1a, 0x1b, 0x1c, 0x1d, 0x1f });
+
+// control registers MVC writes with generated code: writes to read-only registers (TSCH, PCE1, DNUM) and registers that don't exist are left to the interpreter
 constexpr u32 MVC_TO_NATIVE = control_bits({
 		0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x0a, 0x0d, 0x0e, 0x0f,
 		0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x1a, 0x1b, 0x1c, 0x1d, 0x1f });
@@ -2070,8 +2073,6 @@ u64 tms320c674x_device::drc_reads(insn const &i)
 	case dasm::OP_MPYHL: case dasm::OP_MPYHLU: case dasm::OP_MPYHSLU: case dasm::OP_MPYHULS:
 	case dasm::OP_MPYLH: case dasm::OP_MPYLHU: case dasm::OP_MPYLSHU: case dasm::OP_MPYLUHS:
 	case dasm::OP_SMPY: case dasm::OP_SMPYH: case dasm::OP_SMPYHL: case dasm::OP_SMPYLH:
-		return r | a | b;
-
 	case dasm::OP_PACK2: case dasm::OP_PACKH2: case dasm::OP_PACKHL2: case dasm::OP_PACKLH2: case dasm::OP_PACKL4: case dasm::OP_PACKH4:
 	case dasm::OP_LMBD: case dasm::OP_SUBC:
 	case dasm::OP_MPY32: case dasm::OP_MPY32_64: case dasm::OP_MPY32U: case dasm::OP_MPY32US: case dasm::OP_MPY32SU:
@@ -2435,7 +2436,7 @@ bool tms320c674x_device::drc_insn(drcuml_block &block, drc_compiler &c, drc_pack
 			UML_MOV(block, I1, drc_src_a(i));
 			UML_SAR(block, I1, I1, 31);
 			UML_XOR(block, I0, I1, 0x7fff'ffff);
-			UML_OR(block, mem(&m_core->csr), mem(&m_core->csr), 1U << 9); // SAT
+			UML_OR(block, mem(&m_core->csr), mem(&m_core->csr), CSR_SAT);
 			UML_LABEL(block, done);
 			UML_MOV(block, drc_dest(c, p, d, 0), I0);
 		}
@@ -2452,7 +2453,7 @@ bool tms320c674x_device::drc_insn(drcuml_block &block, drc_compiler &c, drc_pack
 			UML_CMP(block, I1, 0x8000'0000);
 			UML_JMPc(block, COND_NE, normal);
 			UML_MOV(block, I2, 0x7fff'ffff);
-			UML_OR(block, mem(&m_core->csr), mem(&m_core->csr), 1U << 9); // SAT
+			UML_OR(block, mem(&m_core->csr), mem(&m_core->csr), CSR_SAT);
 			UML_JMP(block, done);
 			UML_LABEL(block, normal);
 			UML_DSEXT(block, I0, I0, SIZE_DWORD);
@@ -2472,7 +2473,7 @@ bool tms320c674x_device::drc_insn(drcuml_block &block, drc_compiler &c, drc_pack
 			UML_MOV(block, I1, drc_src_a(i));
 			UML_SAR(block, I1, I1, 31);
 			UML_XOR(block, I0, I1, 0x7fff'ffff);
-			UML_OR(block, mem(&m_core->csr), mem(&m_core->csr), 1U << 9); // SAT
+			UML_OR(block, mem(&m_core->csr), mem(&m_core->csr), CSR_SAT);
 			UML_LABEL(block, done);
 			UML_MOV(block, drc_dest(c, p, d, 0), I0);
 		}
@@ -2501,7 +2502,7 @@ bool tms320c674x_device::drc_insn(drcuml_block &block, drc_compiler &c, drc_pack
 			UML_JMPc(block, COND_E, fits);
 			UML_SAR(block, I1, I0, 31);
 			UML_XOR(block, I3, I1, 0x7fff'ffff);
-			UML_OR(block, mem(&m_core->csr), mem(&m_core->csr), 1U << 9); // SAT
+			UML_OR(block, mem(&m_core->csr), mem(&m_core->csr), CSR_SAT);
 			UML_JMP(block, done);
 			UML_LABEL(block, fits);
 			UML_MOV(block, I3, I2);
@@ -2517,29 +2518,32 @@ bool tms320c674x_device::drc_insn(drcuml_block &block, drc_compiler &c, drc_pack
 	case dasm::OP_SMPY: case dasm::OP_SMPYH: case dasm::OP_SMPYHL: case dasm::OP_SMPYLH:
 		{
 			// which halfword of each source, and whether it's signed
-			bool high_a, signed_a, high_b, signed_b;
-			switch (i.op)
+			struct halves { bool high_a, signed_a, high_b, signed_b; };
+			auto const [high_a, signed_a, high_b, signed_b] = [&i] () -> halves
 			{
-			case dasm::OP_MPYU:      high_a = false; signed_a = false; high_b = false; signed_b = false; break;
-			case dasm::OP_MPYUS:     high_a = false; signed_a = false; high_b = false; signed_b = true;  break;
-			case dasm::OP_MPYSU:     high_a = false; signed_a = true;  high_b = false; signed_b = false; break;
-			case dasm::OP_MPYH:
-			case dasm::OP_SMPYH:     high_a = true;  signed_a = true;  high_b = true;  signed_b = true;  break;
-			case dasm::OP_MPYHU:     high_a = true;  signed_a = false; high_b = true;  signed_b = false; break;
-			case dasm::OP_MPYHUS:    high_a = true;  signed_a = false; high_b = true;  signed_b = true;  break;
-			case dasm::OP_MPYHSU:    high_a = true;  signed_a = true;  high_b = true;  signed_b = false; break;
-			case dasm::OP_MPYHL:
-			case dasm::OP_SMPYHL:    high_a = true;  signed_a = true;  high_b = false; signed_b = true;  break;
-			case dasm::OP_MPYHLU:    high_a = true;  signed_a = false; high_b = false; signed_b = false; break;
-			case dasm::OP_MPYHSLU:   high_a = true;  signed_a = true;  high_b = false; signed_b = false; break;
-			case dasm::OP_MPYHULS:   high_a = true;  signed_a = false; high_b = false; signed_b = true;  break;
-			case dasm::OP_MPYLH:
-			case dasm::OP_SMPYLH:    high_a = false; signed_a = true;  high_b = true;  signed_b = true;  break;
-			case dasm::OP_MPYLHU:    high_a = false; signed_a = false; high_b = true;  signed_b = false; break;
-			case dasm::OP_MPYLSHU:   high_a = false; signed_a = true;  high_b = true;  signed_b = false; break;
-			case dasm::OP_MPYLUHS:   high_a = false; signed_a = false; high_b = true;  signed_b = true;  break;
-			default:                 high_a = false; signed_a = true;  high_b = false; signed_b = true;  break; // MPY, SMPY
-			}
+				switch (i.op)
+				{
+				case dasm::OP_MPYU:      return { false, false, false, false };
+				case dasm::OP_MPYUS:     return { false, false, false, true  };
+				case dasm::OP_MPYSU:     return { false, true,  false, false };
+				case dasm::OP_MPYH:
+				case dasm::OP_SMPYH:     return { true,  true,  true,  true  };
+				case dasm::OP_MPYHU:     return { true,  false, true,  false };
+				case dasm::OP_MPYHUS:    return { true,  false, true,  true  };
+				case dasm::OP_MPYHSU:    return { true,  true,  true,  false };
+				case dasm::OP_MPYHL:
+				case dasm::OP_SMPYHL:    return { true,  true,  false, true  };
+				case dasm::OP_MPYHLU:    return { true,  false, false, false };
+				case dasm::OP_MPYHSLU:   return { true,  true,  false, false };
+				case dasm::OP_MPYHULS:   return { true,  false, false, true  };
+				case dasm::OP_MPYLH:
+				case dasm::OP_SMPYLH:    return { false, true,  true,  true  };
+				case dasm::OP_MPYLHU:    return { false, false, true,  false };
+				case dasm::OP_MPYLSHU:   return { false, true,  true,  false };
+				case dasm::OP_MPYLUHS:   return { false, false, true,  true  };
+				default:                 return { false, true,  false, true  }; // MPY, SMPY
+				}
+			}();
 			auto const half = [&block] (uml::parameter dst, uml::parameter src, bool high, bool sign)
 			{
 				UML_MOV(block, dst, src);
@@ -2571,7 +2575,7 @@ bool tms320c674x_device::drc_insn(drcuml_block &block, drc_compiler &c, drc_pack
 				UML_CMP(block, I0, 0x8000'0000);
 				UML_JMPc(block, COND_NE, done);
 				UML_MOV(block, I0, 0x7fff'ffff);
-				UML_OR(block, mem(&m_core->csr), mem(&m_core->csr), 1U << 9); // SAT
+				UML_OR(block, mem(&m_core->csr), mem(&m_core->csr), CSR_SAT);
 				UML_LABEL(block, done);
 			}
 			UML_MOV(block, drc_dest(c, p, d, 1), I0);
@@ -2630,7 +2634,7 @@ bool tms320c674x_device::drc_insn(drcuml_block &block, drc_compiler &c, drc_pack
 			UML_JMPc(block, COND_E, fits);
 			UML_DSAR(block, I1, I0, 63);
 			UML_XOR(block, I2, I1, 0x7fff'ffff);
-			UML_OR(block, mem(&m_core->csr), mem(&m_core->csr), 1U << 9); // SAT
+			UML_OR(block, mem(&m_core->csr), mem(&m_core->csr), CSR_SAT);
 			UML_JMP(block, done);
 			UML_LABEL(block, fits);
 			UML_MOV(block, I2, I0);
@@ -2726,21 +2730,21 @@ bool tms320c674x_device::drc_insn(drcuml_block &block, drc_compiler &c, drc_pack
 	case dasm::OP_MPYLI: case dasm::OP_MPYHI: case dasm::OP_MPYLIR: case dasm::OP_MPYHIR:
 		{
 			// both sources widened to 64 bits as signed or unsigned words, or src1 as a signed halfword
-			enum { S32, U32, SLO16, SHI16 };
-			int const kind_a =
-					((i.op == dasm::OP_MPY32U) || (i.op == dasm::OP_MPY32US)) ? U32 :
-					((i.op == dasm::OP_MPYLI) || (i.op == dasm::OP_MPYLIR)) ? SLO16 :
-					((i.op == dasm::OP_MPYHI) || (i.op == dasm::OP_MPYHIR)) ? SHI16 : S32;
-			int const kind_b = ((i.op == dasm::OP_MPY32U) || (i.op == dasm::OP_MPY32SU)) ? U32 : S32;
-			auto const widen = [&block] (uml::parameter dst, uml::parameter src, int kind)
+			enum class source { S32, U32, SLO16, SHI16 };
+			source const kind_a =
+					((i.op == dasm::OP_MPY32U) || (i.op == dasm::OP_MPY32US)) ? source::U32 :
+					((i.op == dasm::OP_MPYLI) || (i.op == dasm::OP_MPYLIR)) ? source::SLO16 :
+					((i.op == dasm::OP_MPYHI) || (i.op == dasm::OP_MPYHIR)) ? source::SHI16 : source::S32;
+			source const kind_b = ((i.op == dasm::OP_MPY32U) || (i.op == dasm::OP_MPY32SU)) ? source::U32 : source::S32;
+			auto const widen = [&block] (uml::parameter dst, uml::parameter src, source kind)
 			{
 				UML_MOV(block, dst, src);
 				switch (kind)
 				{
-				case S32: UML_DSEXT(block, dst, dst, SIZE_DWORD); break;
-				case U32: UML_DAND(block, dst, dst, 0xffff'ffffU); break;
-				case SLO16: UML_DSEXT(block, dst, dst, SIZE_WORD); break;
-				case SHI16: UML_SAR(block, dst, dst, 16); UML_DSEXT(block, dst, dst, SIZE_DWORD); break;
+				case source::S32: UML_DSEXT(block, dst, dst, SIZE_DWORD); break;
+				case source::U32: UML_DAND(block, dst, dst, 0xffff'ffffU); break;
+				case source::SLO16: UML_DSEXT(block, dst, dst, SIZE_WORD); break;
+				case source::SHI16: UML_SAR(block, dst, dst, 16); UML_DSEXT(block, dst, dst, SIZE_DWORD); break;
 				}
 			};
 			widen(I0, drc_src_a(i), kind_a);
