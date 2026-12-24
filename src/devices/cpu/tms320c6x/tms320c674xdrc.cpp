@@ -40,6 +40,7 @@
 
 #include <algorithm>
 #include <bitset>
+#include <initializer_list>
 #include <map>
 #include <string>
 #include <utility>
@@ -76,6 +77,22 @@ constexpr u32 BLOCK_INSN_ESTIMATE = 64;     // more than an instruction takes
 constexpr u32 TSR_SPLX = 1U << 14;
 
 constexpr u64 reg_bit(u32 r) { return u64(1) << r; }
+
+constexpr u32 control_bits(std::initializer_list<u32> regs)
+{
+	u32 result = 0;
+	for (u32 r : regs)
+		result |= 1U << r;
+	return result;
+}
+
+// control registers MVC has generated code for: HPEINT, PCE1 and registers that don't exist are left to the interpreter
+constexpr u32 MVC_FROM_NATIVE = control_bits({
+		0x00, 0x01, 0x02, 0x04, 0x06, 0x07, 0x0a, 0x0b, 0x0d, 0x0e, 0x0f, 0x11,
+		0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x1a, 0x1b, 0x1c, 0x1d, 0x1f });
+constexpr u32 MVC_TO_NATIVE = control_bits({
+		0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x0a, 0x0f,
+		0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x1a, 0x1b, 0x1c, 0x1d, 0x1f });
 
 } // anonymous namespace
 
@@ -166,6 +183,14 @@ struct tms320c674x_device::drc_address_call
 	tms320c674x_device *cpu;
 	insn i;
 	u32 shift;
+};
+
+// a control register access that depends on the cycle or has side effects
+struct tms320c674x_device::drc_control_call
+{
+	tms320c674x_device *cpu;
+	u32 crlo;
+	u32 cycle;
 };
 
 // queued writes to commit
@@ -370,6 +395,20 @@ struct tms320c674x_device::drc_funcs
 		u32 base;
 		cpu.m_core->drc_arg0 = cpu.address(c.i, c.shift, base);
 		cpu.m_core->drc_arg1 = base;
+	}
+
+	static void read_control(drc_control_call &c)
+	{
+		tms320c674x_device &cpu = *c.cpu;
+		cpu.m_core->cycle = cpu.m_core->drc_base + c.cycle;
+		cpu.m_core->drc_arg0 = cpu.read_control(c.crlo, 0);
+	}
+
+	static void write_control(drc_control_call &c)
+	{
+		tms320c674x_device &cpu = *c.cpu;
+		cpu.m_core->cycle = cpu.m_core->drc_base + c.cycle;
+		cpu.write_control(c.crlo, cpu.m_core->drc_arg0);
 	}
 
 	static void drain(drc_drain &d)
@@ -2025,8 +2064,19 @@ u64 tms320c674x_device::drc_reads(insn const &i)
 
 	case dasm::OP_ADDSP: case dasm::OP_SUBSP: case dasm::OP_MPYSP:
 	case dasm::OP_CMPEQSP: case dasm::OP_CMPGTSP: case dasm::OP_CMPLTSP:
-	case dasm::OP_SMPY32: case dasm::OP_SADD:
+	case dasm::OP_SMPY32: case dasm::OP_SADD: case dasm::OP_SSUB: case dasm::OP_SSHL:
+	case dasm::OP_MPY: case dasm::OP_MPYU: case dasm::OP_MPYUS: case dasm::OP_MPYSU:
+	case dasm::OP_MPYH: case dasm::OP_MPYHU: case dasm::OP_MPYHUS: case dasm::OP_MPYHSU:
+	case dasm::OP_MPYHL: case dasm::OP_MPYHLU: case dasm::OP_MPYHSLU: case dasm::OP_MPYHULS:
+	case dasm::OP_MPYLH: case dasm::OP_MPYLHU: case dasm::OP_MPYLSHU: case dasm::OP_MPYLUHS:
+	case dasm::OP_SMPY: case dasm::OP_SMPYH: case dasm::OP_SMPYHL: case dasm::OP_SMPYLH:
 		return r | a | b;
+
+	case dasm::OP_MVC_FROM:
+		return r;
+
+	case dasm::OP_MVC_TO:
+		return r | reg_bit(i.b);
 
 	case dasm::OP_ABSSP: case dasm::OP_INTSP: case dasm::OP_SPINT: case dasm::OP_SPTRUNC: case dasm::OP_SPDP: case dasm::OP_MVD:
 		return r | reg_bit(i.b);
@@ -2190,7 +2240,21 @@ bool tms320c674x_device::drc_insn(drcuml_block &block, drc_compiler &c, drc_pack
 	case dasm::OP_ABSSP: case dasm::OP_INTSP: case dasm::OP_SPINT: case dasm::OP_SPTRUNC:
 	case dasm::OP_SPDP: case dasm::OP_DPSP: case dasm::OP_ADDDP: case dasm::OP_SUBDP: case dasm::OP_MPYDP: case dasm::OP_MPYSPDP:
 	case dasm::OP_CMPEQDP: case dasm::OP_CMPGTDP: case dasm::OP_CMPLTDP:
-	case dasm::OP_SMPY32: case dasm::OP_SADD: case dasm::OP_MVD:
+	case dasm::OP_SMPY32: case dasm::OP_SADD: case dasm::OP_SSUB: case dasm::OP_SSHL: case dasm::OP_MVD:
+	case dasm::OP_MPY: case dasm::OP_MPYU: case dasm::OP_MPYUS: case dasm::OP_MPYSU:
+	case dasm::OP_MPYH: case dasm::OP_MPYHU: case dasm::OP_MPYHUS: case dasm::OP_MPYHSU:
+	case dasm::OP_MPYHL: case dasm::OP_MPYHLU: case dasm::OP_MPYHSLU: case dasm::OP_MPYHULS:
+	case dasm::OP_MPYLH: case dasm::OP_MPYLHU: case dasm::OP_MPYLSHU: case dasm::OP_MPYLUHS:
+	case dasm::OP_SMPY: case dasm::OP_SMPYH: case dasm::OP_SMPYHL: case dasm::OP_SMPYLH:
+		break;
+	case dasm::OP_MVC_FROM:
+		if ((i.cst >= 32) || !BIT(MVC_FROM_NATIVE, i.cst))
+			return false;
+		break;
+	case dasm::OP_MVC_TO:
+		// a compiled loop updates ILC and RILC itself in the same cycles, so writes to them there are left to the interpreter
+		if ((i.cst >= 32) || !(BIT(MVC_TO_NATIVE, i.cst) || (!c.live && ((i.cst == 0x0d) || (i.cst == 0x0e)))))
+			return false;
 		break;
 	case dasm::OP_EXT: case dasm::OP_EXTU: case dasm::OP_SET: case dasm::OP_CLR:
 		if (!(i.flags & dasm::F_B_CST))
@@ -2381,6 +2445,193 @@ bool tms320c674x_device::drc_insn(drcuml_block &block, drc_compiler &c, drc_pack
 			UML_DSAR(block, I2, I2, 31);
 			UML_LABEL(block, done);
 			UML_MOV(block, drc_dest(c, p, d, 3), I2);
+		}
+		break;
+
+	case dasm::OP_SSUB:
+		{
+			code_label const done = c.label();
+			UML_SUB(block, I0, drc_src_a(i), drc_src_b(i));
+			UML_JMPc(block, COND_NV, done);
+			UML_MOV(block, I1, drc_src_a(i));
+			UML_SAR(block, I1, I1, 31);
+			UML_XOR(block, I0, I1, 0x7fff'ffff);
+			UML_OR(block, mem(&m_core->csr), mem(&m_core->csr), 1U << 9); // SAT
+			UML_LABEL(block, done);
+			UML_MOV(block, drc_dest(c, p, d, 0), I0);
+		}
+		break;
+
+	case dasm::OP_SSHL:
+		{
+			// shifting by 32 or more only fits if the value is 0
+			code_label const fits = c.label();
+			code_label const done = c.label();
+			UML_MOV(block, I0, drc_src_a(i));
+			UML_DSEXT(block, I2, I0, SIZE_DWORD);
+			if (i.flags & dasm::F_B_CST)
+			{
+				UML_DSHL(block, I2, I2, std::min<u32>(i.cst & 0x3f, 32));
+			}
+			else
+			{
+				UML_AND(block, I1, drc_src_b(i), 0x3f);
+				UML_CMP(block, I1, 32);
+				UML_MOVc(block, COND_A, I1, 32);
+				UML_DSHL(block, I2, I2, I1);
+			}
+			UML_DSEXT(block, I3, I2, SIZE_DWORD);
+			UML_DCMP(block, I2, I3);
+			UML_JMPc(block, COND_E, fits);
+			UML_SAR(block, I1, I0, 31);
+			UML_XOR(block, I3, I1, 0x7fff'ffff);
+			UML_OR(block, mem(&m_core->csr), mem(&m_core->csr), 1U << 9); // SAT
+			UML_JMP(block, done);
+			UML_LABEL(block, fits);
+			UML_MOV(block, I3, I2);
+			UML_LABEL(block, done);
+			UML_MOV(block, drc_dest(c, p, d, 0), I3);
+		}
+		break;
+
+	case dasm::OP_MPY: case dasm::OP_MPYU: case dasm::OP_MPYUS: case dasm::OP_MPYSU:
+	case dasm::OP_MPYH: case dasm::OP_MPYHU: case dasm::OP_MPYHUS: case dasm::OP_MPYHSU:
+	case dasm::OP_MPYHL: case dasm::OP_MPYHLU: case dasm::OP_MPYHSLU: case dasm::OP_MPYHULS:
+	case dasm::OP_MPYLH: case dasm::OP_MPYLHU: case dasm::OP_MPYLSHU: case dasm::OP_MPYLUHS:
+	case dasm::OP_SMPY: case dasm::OP_SMPYH: case dasm::OP_SMPYHL: case dasm::OP_SMPYLH:
+		{
+			// which halfword of each source, and whether it's signed
+			bool high_a, signed_a, high_b, signed_b;
+			switch (i.op)
+			{
+			case dasm::OP_MPYU:      high_a = false; signed_a = false; high_b = false; signed_b = false; break;
+			case dasm::OP_MPYUS:     high_a = false; signed_a = false; high_b = false; signed_b = true;  break;
+			case dasm::OP_MPYSU:     high_a = false; signed_a = true;  high_b = false; signed_b = false; break;
+			case dasm::OP_MPYH:
+			case dasm::OP_SMPYH:     high_a = true;  signed_a = true;  high_b = true;  signed_b = true;  break;
+			case dasm::OP_MPYHU:     high_a = true;  signed_a = false; high_b = true;  signed_b = false; break;
+			case dasm::OP_MPYHUS:    high_a = true;  signed_a = false; high_b = true;  signed_b = true;  break;
+			case dasm::OP_MPYHSU:    high_a = true;  signed_a = true;  high_b = true;  signed_b = false; break;
+			case dasm::OP_MPYHL:
+			case dasm::OP_SMPYHL:    high_a = true;  signed_a = true;  high_b = false; signed_b = true;  break;
+			case dasm::OP_MPYHLU:    high_a = true;  signed_a = false; high_b = false; signed_b = false; break;
+			case dasm::OP_MPYHSLU:   high_a = true;  signed_a = true;  high_b = false; signed_b = false; break;
+			case dasm::OP_MPYHULS:   high_a = true;  signed_a = false; high_b = false; signed_b = true;  break;
+			case dasm::OP_MPYLH:
+			case dasm::OP_SMPYLH:    high_a = false; signed_a = true;  high_b = true;  signed_b = true;  break;
+			case dasm::OP_MPYLHU:    high_a = false; signed_a = false; high_b = true;  signed_b = false; break;
+			case dasm::OP_MPYLSHU:   high_a = false; signed_a = true;  high_b = true;  signed_b = false; break;
+			case dasm::OP_MPYLUHS:   high_a = false; signed_a = false; high_b = true;  signed_b = true;  break;
+			default:                 high_a = false; signed_a = true;  high_b = false; signed_b = true;  break; // MPY, SMPY
+			}
+			auto const half = [&block] (uml::parameter dst, uml::parameter src, bool high, bool sign)
+			{
+				UML_MOV(block, dst, src);
+				if (high)
+				{
+					if (sign)
+						UML_SAR(block, dst, dst, 16);
+					else
+						UML_SHR(block, dst, dst, 16);
+				}
+				else
+				{
+					if (sign)
+						UML_SEXT(block, dst, dst, SIZE_WORD);
+					else
+						UML_AND(block, dst, dst, 0xffff);
+				}
+			};
+			half(I0, drc_src_a(i), high_a, signed_a);
+			half(I1, drc_src_b(i), high_b, signed_b);
+			UML_MULULW(block, I0, I0, I1);
+
+			bool const saturating = (i.op == dasm::OP_SMPY) || (i.op == dasm::OP_SMPYH) || (i.op == dasm::OP_SMPYHL) || (i.op == dasm::OP_SMPYLH);
+			if (saturating)
+			{
+				// the product is doubled, and only -1 x -1 overflows
+				code_label const done = c.label();
+				UML_SHL(block, I0, I0, 1);
+				UML_CMP(block, I0, 0x8000'0000);
+				UML_JMPc(block, COND_NE, done);
+				UML_MOV(block, I0, 0x7fff'ffff);
+				UML_OR(block, mem(&m_core->csr), mem(&m_core->csr), 1U << 9); // SAT
+				UML_LABEL(block, done);
+			}
+			UML_MOV(block, drc_dest(c, p, d, 1), I0);
+		}
+		break;
+
+	case dasm::OP_MVC_FROM:
+		switch (i.cst)
+		{
+		case 0x00: UML_MOV(block, I0, mem(&m_core->amr)); break;
+		case 0x01: UML_MOV(block, I0, mem(&m_core->csr)); break;
+		case 0x02: UML_MOV(block, I0, mem(&m_core->ifr)); break;
+		case 0x04: UML_OR(block, I0, mem(&m_core->ier), 1); break;
+		case 0x06: UML_MOV(block, I0, mem(&m_core->irp)); break;
+		case 0x07: UML_MOV(block, I0, mem(&m_core->nrp)); break;
+		case 0x0d: UML_MOV(block, I0, mem(&m_core->ilc)); break;
+		case 0x0e: UML_MOV(block, I0, mem(&m_core->rilc)); break;
+		case 0x0f: UML_MOV(block, I0, mem(&m_core->rep)); break;
+		case 0x11: UML_MOV(block, I0, 0); break; // DNUM
+		case 0x12: UML_MOV(block, I0, mem(&m_core->fadcr)); break;
+		case 0x13: UML_MOV(block, I0, mem(&m_core->faucr)); break;
+		case 0x14: UML_MOV(block, I0, mem(&m_core->fmcr)); break;
+		case 0x15: UML_MOV(block, I0, mem(&m_core->ssr)); break;
+		case 0x16: UML_MOV(block, I0, mem(&m_core->gplya)); break;
+		case 0x17: UML_MOV(block, I0, mem(&m_core->gplyb)); break;
+		case 0x18: UML_MOV(block, I0, mem(&m_core->gfpgfr)); break;
+		case 0x1a:
+			// TSR.GIE is CSR.GIE
+			UML_AND(block, I0, mem(&m_core->tsr), ~1U);
+			UML_AND(block, I1, mem(&m_core->csr), 1);
+			UML_OR(block, I0, I0, I1);
+			break;
+		case 0x1b:
+			// ITSR.GIE is CSR.PGIE
+			UML_AND(block, I0, mem(&m_core->itsr), ~1U);
+			UML_SHR(block, I1, mem(&m_core->csr), 1);
+			UML_AND(block, I1, I1, 1);
+			UML_OR(block, I0, I0, I1);
+			break;
+		case 0x1c: UML_MOV(block, I0, mem(&m_core->ntsr)); break;
+		case 0x1d: UML_MOV(block, I0, mem(&m_core->efr)); break;
+		case 0x1f: UML_MOV(block, I0, mem(&m_core->ierr)); break;
+		default:
+			{
+				// TSCL and TSCH count cycles
+				drc_control_call *const call = m_drcuml->cache_alloc_transient<drc_control_call>();
+				if (!call)
+					block.abort();
+				call->cpu = this;
+				call->crlo = i.cst;
+				call->cycle = c.cycle;
+				UML_CALLC(block, &drc_funcs::read_control, call);
+				UML_MOV(block, I0, mem(&m_core->drc_arg0));
+			}
+			break;
+		}
+		UML_MOV(block, drc_dest(c, p, d, 0), I0);
+		break;
+
+	case dasm::OP_MVC_TO:
+		if ((i.cst == 0x0d) || (i.cst == 0x0e))
+		{
+			UML_MOV(block, drc_dest(c, p, (i.cst == 0x0d) ? REG_ILC : REG_RILC, 3), drc_reg(i.b));
+		}
+		else
+		{
+			// the interpreter's write keeps every side effect; any of them may change what interrupts depend on
+			drc_control_call *const call = m_drcuml->cache_alloc_transient<drc_control_call>();
+			if (!call)
+				block.abort();
+			call->cpu = this;
+			call->crlo = i.cst;
+			call->cycle = c.cycle;
+			UML_MOV(block, mem(&m_core->drc_arg0), drc_reg(i.b));
+			UML_CALLC(block, &drc_funcs::write_control, call);
+			c.irq_dirty = true;
 		}
 		break;
 

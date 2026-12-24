@@ -337,6 +337,7 @@ private:
 	struct drc_suspend;
 	struct drc_call;
 	struct drc_address_call;
+	struct drc_control_call;
 	struct drc_drain;
 	struct drc_peek;
 	struct drc_pending_store;
