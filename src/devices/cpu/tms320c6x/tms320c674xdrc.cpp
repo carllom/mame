@@ -91,7 +91,7 @@ constexpr u32 MVC_FROM_NATIVE = control_bits({
 		0x00, 0x01, 0x02, 0x04, 0x06, 0x07, 0x0a, 0x0b, 0x0d, 0x0e, 0x0f, 0x11,
 		0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x1a, 0x1b, 0x1c, 0x1d, 0x1f });
 constexpr u32 MVC_TO_NATIVE = control_bits({
-		0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x0a, 0x0f,
+		0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x0a, 0x0d, 0x0e, 0x0f,
 		0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x1a, 0x1b, 0x1c, 0x1d, 0x1f });
 
 } // anonymous namespace
@@ -2072,7 +2072,19 @@ u64 tms320c674x_device::drc_reads(insn const &i)
 	case dasm::OP_SMPY: case dasm::OP_SMPYH: case dasm::OP_SMPYHL: case dasm::OP_SMPYLH:
 		return r | a | b;
 
-	case dasm::OP_MVC_FROM:
+	case dasm::OP_PACK2: case dasm::OP_PACKH2: case dasm::OP_PACKHL2: case dasm::OP_PACKLH2: case dasm::OP_PACKL4: case dasm::OP_PACKH4:
+	case dasm::OP_LMBD: case dasm::OP_SUBC:
+	case dasm::OP_MPY32: case dasm::OP_MPY32_64: case dasm::OP_MPY32U: case dasm::OP_MPY32US: case dasm::OP_MPY32SU:
+	case dasm::OP_MPYLI: case dasm::OP_MPYHI: case dasm::OP_MPYLIR: case dasm::OP_MPYHIR:
+		return r | a | b;
+
+	case dasm::OP_ABS:
+		return r | reg_bit(i.b);
+
+	case dasm::OP_ABSDP: case dasm::OP_SAT:
+		return r | reg_bit(i.b & ~1U) | reg_bit(i.b | 1U);
+
+	case dasm::OP_MVC_FROM: case dasm::OP_DINT: case dasm::OP_RINT:
 		return r;
 
 	case dasm::OP_MVC_TO:
@@ -2246,14 +2258,18 @@ bool tms320c674x_device::drc_insn(drcuml_block &block, drc_compiler &c, drc_pack
 	case dasm::OP_MPYHL: case dasm::OP_MPYHLU: case dasm::OP_MPYHSLU: case dasm::OP_MPYHULS:
 	case dasm::OP_MPYLH: case dasm::OP_MPYLHU: case dasm::OP_MPYLSHU: case dasm::OP_MPYLUHS:
 	case dasm::OP_SMPY: case dasm::OP_SMPYH: case dasm::OP_SMPYHL: case dasm::OP_SMPYLH:
+	case dasm::OP_DINT: case dasm::OP_RINT: case dasm::OP_ABS: case dasm::OP_ABSDP: case dasm::OP_SAT:
+	case dasm::OP_PACK2: case dasm::OP_PACKH2: case dasm::OP_PACKHL2: case dasm::OP_PACKLH2: case dasm::OP_PACKL4: case dasm::OP_PACKH4:
+	case dasm::OP_LMBD: case dasm::OP_SUBC:
+	case dasm::OP_MPY32: case dasm::OP_MPY32_64: case dasm::OP_MPY32U: case dasm::OP_MPY32US: case dasm::OP_MPY32SU:
+	case dasm::OP_MPYLI: case dasm::OP_MPYHI: case dasm::OP_MPYLIR: case dasm::OP_MPYHIR:
 		break;
 	case dasm::OP_MVC_FROM:
 		if ((i.cst >= 32) || !BIT(MVC_FROM_NATIVE, i.cst))
 			return false;
 		break;
 	case dasm::OP_MVC_TO:
-		// a compiled loop updates ILC and RILC itself in the same cycles, so writes to them there are left to the interpreter
-		if ((i.cst >= 32) || !(BIT(MVC_TO_NATIVE, i.cst) || (!c.live && ((i.cst == 0x0d) || (i.cst == 0x0e)))))
+		if ((i.cst >= 32) || !BIT(MVC_TO_NATIVE, i.cst))
 			return false;
 		break;
 	case dasm::OP_EXT: case dasm::OP_EXTU: case dasm::OP_SET: case dasm::OP_CLR:
@@ -2559,6 +2575,190 @@ bool tms320c674x_device::drc_insn(drcuml_block &block, drc_compiler &c, drc_pack
 				UML_LABEL(block, done);
 			}
 			UML_MOV(block, drc_dest(c, p, d, 1), I0);
+		}
+		break;
+
+	case dasm::OP_DINT:
+		// TSR.SGIE = GIE, then GIE = 0
+		UML_AND(block, I0, mem(&m_core->csr), 1);
+		UML_SHL(block, I0, I0, 1);
+		UML_AND(block, I1, mem(&m_core->tsr), ~2U);
+		UML_OR(block, mem(&m_core->tsr), I1, I0);
+		UML_AND(block, mem(&m_core->csr), mem(&m_core->csr), ~1U);
+		UML_MOV(block, mem(&m_core->irq_poll), 1);
+		c.irq_dirty = true;
+		break;
+	case dasm::OP_RINT:
+		// GIE = TSR.SGIE, then SGIE = 0
+		UML_AND(block, I0, mem(&m_core->tsr), 2);
+		UML_SHR(block, I0, I0, 1);
+		UML_AND(block, I1, mem(&m_core->csr), ~1U);
+		UML_OR(block, mem(&m_core->csr), I1, I0);
+		UML_AND(block, mem(&m_core->tsr), mem(&m_core->tsr), ~2U);
+		UML_MOV(block, mem(&m_core->irq_poll), 1);
+		c.irq_dirty = true;
+		break;
+
+	case dasm::OP_ABS:
+		// the most negative number becomes the most positive
+		UML_MOV(block, I0, drc_reg(i.b));
+		UML_SAR(block, I1, I0, 31);
+		UML_XOR(block, I0, I0, I1);
+		UML_SUB(block, I0, I0, I1);
+		UML_CMP(block, I0, 0x8000'0000);
+		UML_MOVc(block, COND_E, I0, 0x7fff'ffff);
+		UML_MOV(block, drc_dest(c, p, d, 0), I0);
+		break;
+
+	case dasm::OP_ABSDP:
+		drc_dp_in(block, I0, i.b);
+		UML_DAND(block, I0, I0, 0x7fff'ffff'ffff'ffffU);
+		drc_dp_out(block, I0);
+		drc_dest_dp(block, c, p, d, 1, I0);
+		break;
+
+	case dasm::OP_SAT:
+		{
+			// the 40-bit source in a register pair
+			code_label const fits = c.label();
+			code_label const done = c.label();
+			UML_DMOV(block, I0, mem(&m_core->r[i.b & ~1U]));
+			UML_DSHL(block, I0, I0, 24);
+			UML_DSAR(block, I0, I0, 24);
+			UML_DSEXT(block, I1, I0, SIZE_DWORD);
+			UML_DCMP(block, I0, I1);
+			UML_JMPc(block, COND_E, fits);
+			UML_DSAR(block, I1, I0, 63);
+			UML_XOR(block, I2, I1, 0x7fff'ffff);
+			UML_OR(block, mem(&m_core->csr), mem(&m_core->csr), 1U << 9); // SAT
+			UML_JMP(block, done);
+			UML_LABEL(block, fits);
+			UML_MOV(block, I2, I0);
+			UML_LABEL(block, done);
+			UML_MOV(block, drc_dest(c, p, d, 0), I2);
+		}
+		break;
+
+	case dasm::OP_PACK2:
+		UML_SHL(block, I0, drc_src_a(i), 16);
+		UML_AND(block, I1, drc_src_b(i), 0xffff);
+		UML_OR(block, drc_dest(c, p, d, 0), I0, I1);
+		break;
+	case dasm::OP_PACKH2:
+		UML_AND(block, I0, drc_src_a(i), 0xffff'0000);
+		UML_SHR(block, I1, drc_src_b(i), 16);
+		UML_OR(block, drc_dest(c, p, d, 0), I0, I1);
+		break;
+	case dasm::OP_PACKHL2:
+		UML_AND(block, I0, drc_src_a(i), 0xffff'0000);
+		UML_AND(block, I1, drc_src_b(i), 0xffff);
+		UML_OR(block, drc_dest(c, p, d, 0), I0, I1);
+		break;
+	case dasm::OP_PACKLH2:
+		UML_SHL(block, I0, drc_src_a(i), 16);
+		UML_SHR(block, I1, drc_src_b(i), 16);
+		UML_OR(block, drc_dest(c, p, d, 0), I0, I1);
+		break;
+	case dasm::OP_PACKL4: case dasm::OP_PACKH4:
+		{
+			// bytes 2 and 0 of each source (3 and 1 for PACKH4) packed into a halfword
+			u32 const shift = (i.op == dasm::OP_PACKH4) ? 8 : 0;
+			auto const bytes = [&block, shift] (uml::parameter dst, uml::parameter src)
+			{
+				if (shift)
+					UML_SHR(block, dst, src, shift);
+				else
+					UML_MOV(block, dst, src);
+				UML_AND(block, dst, dst, 0x00ff'00ff);
+				UML_SHR(block, I2, dst, 8);
+				UML_OR(block, dst, dst, I2);
+				UML_AND(block, dst, dst, 0xffff);
+			};
+			bytes(I0, drc_src_a(i));
+			bytes(I1, drc_src_b(i));
+			UML_SHL(block, I0, I0, 16);
+			UML_OR(block, drc_dest(c, p, d, 0), I0, I1);
+		}
+		break;
+
+	case dasm::OP_LMBD:
+		// leftmost 1 or 0 of src2, as bit 0 of src1 says
+		UML_MOV(block, I0, drc_reg(i.b));
+		if (i.flags & dasm::F_A_CST)
+		{
+			if (!BIT(i.cst, 0))
+				UML_XOR(block, I0, I0, ~0U);
+		}
+		else
+		{
+			UML_AND(block, I1, drc_reg(i.a), 1);
+			UML_SUB(block, I1, I1, 1);
+			UML_XOR(block, I0, I0, I1);
+		}
+		UML_LZCNT(block, I0, I0);
+		UML_MOV(block, drc_dest(c, p, d, 0), I0);
+		break;
+
+	case dasm::OP_SUBC:
+		{
+			code_label const less = c.label();
+			code_label const done = c.label();
+			UML_MOV(block, I0, drc_src_a(i));
+			UML_MOV(block, I1, drc_src_b(i));
+			UML_CMP(block, I0, I1);
+			UML_JMPc(block, COND_B, less);
+			UML_SUB(block, I0, I0, I1);
+			UML_SHL(block, I0, I0, 1);
+			UML_ADD(block, I0, I0, 1);
+			UML_JMP(block, done);
+			UML_LABEL(block, less);
+			UML_SHL(block, I0, I0, 1);
+			UML_LABEL(block, done);
+			UML_MOV(block, drc_dest(c, p, d, 0), I0);
+		}
+		break;
+
+	case dasm::OP_MPY32:
+		UML_MULULW(block, I0, drc_src_a(i), drc_src_b(i));
+		UML_MOV(block, drc_dest(c, p, d, 3), I0);
+		break;
+	case dasm::OP_MPY32_64: case dasm::OP_MPY32U: case dasm::OP_MPY32US: case dasm::OP_MPY32SU:
+	case dasm::OP_MPYLI: case dasm::OP_MPYHI: case dasm::OP_MPYLIR: case dasm::OP_MPYHIR:
+		{
+			// both sources widened to 64 bits as signed or unsigned words, or src1 as a signed halfword
+			enum { S32, U32, SLO16, SHI16 };
+			int const kind_a =
+					((i.op == dasm::OP_MPY32U) || (i.op == dasm::OP_MPY32US)) ? U32 :
+					((i.op == dasm::OP_MPYLI) || (i.op == dasm::OP_MPYLIR)) ? SLO16 :
+					((i.op == dasm::OP_MPYHI) || (i.op == dasm::OP_MPYHIR)) ? SHI16 : S32;
+			int const kind_b = ((i.op == dasm::OP_MPY32U) || (i.op == dasm::OP_MPY32SU)) ? U32 : S32;
+			auto const widen = [&block] (uml::parameter dst, uml::parameter src, int kind)
+			{
+				UML_MOV(block, dst, src);
+				switch (kind)
+				{
+				case S32: UML_DSEXT(block, dst, dst, SIZE_DWORD); break;
+				case U32: UML_DAND(block, dst, dst, 0xffff'ffffU); break;
+				case SLO16: UML_DSEXT(block, dst, dst, SIZE_WORD); break;
+				case SHI16: UML_SAR(block, dst, dst, 16); UML_DSEXT(block, dst, dst, SIZE_DWORD); break;
+				}
+			};
+			widen(I0, drc_src_a(i), kind_a);
+			widen(I1, drc_src_b(i), kind_b);
+			UML_DMULSLW(block, I2, I0, I1);
+			if ((i.op == dasm::OP_MPYLIR) || (i.op == dasm::OP_MPYHIR))
+			{
+				// rounded and shifted down by 15
+				UML_DADD(block, I2, I2, 0x4000);
+				UML_DSAR(block, I2, I2, 15);
+				UML_MOV(block, drc_dest(c, p, d, 3), I2);
+			}
+			else
+			{
+				UML_MOV(block, drc_dest(c, p, d & ~1U, 3), I2);
+				UML_DSHR(block, I2, I2, 32);
+				UML_MOV(block, drc_dest(c, p, d | 1U, 3), I2);
+			}
 		}
 		break;
 
