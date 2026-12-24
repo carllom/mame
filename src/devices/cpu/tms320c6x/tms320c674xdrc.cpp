@@ -2077,9 +2077,13 @@ u64 tms320c674x_device::drc_reads(insn const &i)
 	case dasm::OP_LMBD: case dasm::OP_SUBC:
 	case dasm::OP_MPY32: case dasm::OP_MPY32_64: case dasm::OP_MPY32U: case dasm::OP_MPY32US: case dasm::OP_MPY32SU:
 	case dasm::OP_MPYLI: case dasm::OP_MPYHI: case dasm::OP_MPYLIR: case dasm::OP_MPYHIR:
+	case dasm::OP_ADD_IIL: case dasm::OP_ADDU_IIL: case dasm::OP_SUB_IIL: case dasm::OP_SUBU_IIL: case dasm::OP_ROTL:
 		return r | a | b;
 
-	case dasm::OP_ABS:
+	case dasm::OP_ADD_IL: case dasm::OP_ADDU_IL: case dasm::OP_SUB_IL: case dasm::OP_SADD_L: case dasm::OP_SSUB_L:
+		return r | a | reg_bit(i.b & ~1U) | reg_bit(i.b | 1U);
+
+	case dasm::OP_ABS: case dasm::OP_RCPSP: case dasm::OP_RSQRSP:
 		return r | reg_bit(i.b);
 
 	case dasm::OP_ABSDP: case dasm::OP_SAT:
@@ -2264,6 +2268,9 @@ bool tms320c674x_device::drc_insn(drcuml_block &block, drc_compiler &c, drc_pack
 	case dasm::OP_LMBD: case dasm::OP_SUBC:
 	case dasm::OP_MPY32: case dasm::OP_MPY32_64: case dasm::OP_MPY32U: case dasm::OP_MPY32US: case dasm::OP_MPY32SU:
 	case dasm::OP_MPYLI: case dasm::OP_MPYHI: case dasm::OP_MPYLIR: case dasm::OP_MPYHIR:
+	case dasm::OP_ADD_IIL: case dasm::OP_ADD_IL: case dasm::OP_ADDU_IIL: case dasm::OP_ADDU_IL:
+	case dasm::OP_SUB_IIL: case dasm::OP_SUB_IL: case dasm::OP_SUBU_IIL: case dasm::OP_SADD_L: case dasm::OP_SSUB_L:
+	case dasm::OP_ROTL: case dasm::OP_RCPSP: case dasm::OP_RSQRSP:
 		break;
 	case dasm::OP_MVC_FROM:
 		if ((i.cst >= 32) || !BIT(MVC_FROM_NATIVE, i.cst))
@@ -2440,6 +2447,76 @@ bool tms320c674x_device::drc_insn(drcuml_block &block, drc_compiler &c, drc_pack
 			UML_LABEL(block, done);
 			UML_MOV(block, drc_dest(c, p, d, 0), I0);
 		}
+		break;
+
+	case dasm::OP_ADD_IIL: case dasm::OP_ADD_IL: case dasm::OP_ADDU_IIL: case dasm::OP_ADDU_IL:
+	case dasm::OP_SUB_IIL: case dasm::OP_SUB_IL: case dasm::OP_SUBU_IIL: case dasm::OP_SADD_L: case dasm::OP_SSUB_L:
+		{
+			// a 40-bit result in a register pair: src1 is a word, src2 a word or a 40-bit pair
+			bool const is_unsigned = (i.op == dasm::OP_ADDU_IIL) || (i.op == dasm::OP_ADDU_IL) || (i.op == dasm::OP_SUBU_IIL);
+			bool const long_b = (i.op == dasm::OP_ADD_IL) || (i.op == dasm::OP_ADDU_IL) || (i.op == dasm::OP_SUB_IL) || (i.op == dasm::OP_SADD_L) || (i.op == dasm::OP_SSUB_L);
+			bool const subtract = (i.op == dasm::OP_SUB_IIL) || (i.op == dasm::OP_SUB_IL) || (i.op == dasm::OP_SUBU_IIL) || (i.op == dasm::OP_SSUB_L);
+			bool const saturating = (i.op == dasm::OP_SADD_L) || (i.op == dasm::OP_SSUB_L);
+			auto const widen = [&block, is_unsigned] (uml::parameter dst)
+			{
+				if (is_unsigned)
+					UML_DAND(block, dst, dst, 0xffff'ffffU);
+				else
+					UML_DSEXT(block, dst, dst, SIZE_DWORD);
+			};
+			UML_MOV(block, I0, drc_src_a(i));
+			widen(I0);
+			if (long_b)
+			{
+				UML_DMOV(block, I1, mem(&m_core->r[i.b & ~1U]));
+				if (is_unsigned)
+				{
+					UML_DAND(block, I1, I1, 0xff'ffff'ffffU);
+				}
+				else
+				{
+					UML_DSHL(block, I1, I1, 24);
+					UML_DSAR(block, I1, I1, 24);
+				}
+			}
+			else
+			{
+				UML_MOV(block, I1, drc_src_b(i));
+				widen(I1);
+			}
+			if (subtract)
+				UML_DSUB(block, I0, I0, I1);
+			else
+				UML_DADD(block, I0, I0, I1);
+			if (saturating)
+			{
+				code_label const fits = c.label();
+				UML_DSHL(block, I1, I0, 24);
+				UML_DSAR(block, I1, I1, 24);
+				UML_DCMP(block, I0, I1);
+				UML_JMPc(block, COND_E, fits);
+				UML_DSAR(block, I1, I0, 63);
+				UML_DXOR(block, I0, I1, 0x7f'ffff'ffffU);
+				UML_OR(block, mem(&m_core->csr), mem(&m_core->csr), CSR_SAT);
+				UML_LABEL(block, fits);
+			}
+			UML_MOV(block, drc_dest(c, p, d & ~1U, 0), I0);
+			UML_DSHR(block, I0, I0, 32);
+			UML_AND(block, drc_dest(c, p, d | 1U, 0), I0, 0xff);
+		}
+		break;
+
+	case dasm::OP_ROTL:
+		if (i.flags & dasm::F_B_CST)
+		{
+			UML_ROL(block, I0, drc_src_a(i), i.cst & 0x1f);
+		}
+		else
+		{
+			UML_AND(block, I1, drc_reg(i.b), 0x1f);
+			UML_ROL(block, I0, drc_src_a(i), I1);
+		}
+		UML_MOV(block, drc_dest(c, p, d, 1), I0);
 		break;
 
 	case dasm::OP_SMPY32:
@@ -2874,6 +2951,25 @@ bool tms320c674x_device::drc_insn(drcuml_block &block, drc_compiler &c, drc_pack
 		drc_sp_in(block, I0, drc_reg(i.b));
 		UML_AND(block, I0, I0, 0x7fff'ffff);
 		drc_sp_out(block, I0);
+		UML_MOV(block, drc_dest(c, p, d, 0), I0);
+		break;
+
+	case dasm::OP_RCPSP: case dasm::OP_RSQRSP:
+		drc_sp_in(block, I0, drc_reg(i.b));
+		UML_FSCOPYI(block, F1, I0);
+		if (i.op == dasm::OP_RSQRSP)
+			UML_FSSQRT(block, F1, F1);
+		UML_MOV(block, I1, 0x3f80'0000); // 1.0
+		UML_FSCOPYI(block, F0, I1);
+		UML_FSDIV(block, F0, F0, F1);
+		UML_ICOPYFS(block, I0, F0);
+		drc_sp_out(block, I0);
+
+		// the mantissa is accurate to 8 bits
+		UML_AND(block, I1, I0, 0x7f80'0000);
+		UML_AND(block, I2, I0, 0xffff'8000);
+		UML_CMP(block, I1, 0x7f80'0000);
+		UML_MOVc(block, COND_NE, I0, I2);
 		UML_MOV(block, drc_dest(c, p, d, 0), I0);
 		break;
 
