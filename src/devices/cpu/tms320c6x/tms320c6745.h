@@ -9,6 +9,7 @@
 #include "tms320c6745_gpio.h"
 #include "tms320c6745_i2c.h"
 #include "tms320c6745_mcasp.h"
+#include "tms320c6745_pllc.h"
 #include "tms320c6745_psc.h"
 #include "tms320c6745_spi.h"
 #include "tms320c6745_timer.h"
@@ -62,6 +63,7 @@ private:
 	void evtset_w(offs_t offset, u32 data);
 	void evtclr_w(offs_t offset, u32 data);
 
+	required_device<tms320c6745_pllc_device> m_pllc;
 	required_device_array<tms320c6745_psc_device, 2> m_psc;
 	required_device_array<tms320c6745_timer_device, 2> m_timer;
 	required_device_array<tms320c6745_spi_device, 2> m_spi;

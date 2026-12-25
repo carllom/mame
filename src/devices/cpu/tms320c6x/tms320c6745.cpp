@@ -15,9 +15,10 @@
 
     The DSP boots from the L2 ROM at its reset vector (HOST1CFG
     DSP_ISTP_RST_VAL = 0x0070_0000). The ROM bootloader reads the BOOT[x]
-    straps and loads an AIS image from the selected peripheral. The ROM
-    (ID string d800k005) was read at 0x1170_0000 by code booted on a
-    Zoom MS-100BT.
+    straps and loads an AIS image from the selected peripheral. The mask
+    ROM differs between silicon revisions and has its ID at offset 8. The
+    dump is D800K005 from silicon revision 2.1 (SPRAB04G also lists D800K001
+    and D800K003).
 
     The internal memories have local addresses (0x00xx_xxxx) that alias
     the global addresses (0x11xx_xxxx).
@@ -28,6 +29,7 @@
                  onto INT4-INT15)
     0x01c0_0000  EDMA3 channel controller (transfers complete at once)
     0x01c1_0000  PSC0, 0x01e2_7000 PSC1 (module states only)
+    0x01c1_1000  PLLC0 (CPU clock only)
     0x01c1_3000  undocumented security block (device type register only)
     0x01c1_4000  SYSCFG (storage only)
     0x01c2_0000  Timer64P0, 0x01c2_1000 Timer64P1 (general-purpose modes)
@@ -37,8 +39,6 @@
     0x01e2_6000  GPIO (banks 0-7)
 
     TODO:
-    - PLL0 controller: the core runs at a fixed OSCIN x 25 / 2 (300 MHz,
-      the setting the boot image programs)
     - exception combiner, powerdown controller, EMC and cache control
     - EDMA3 transfer controllers, McASP AFIFOs
     - RTC, UART0-2, MPU1-2, eHRPWM0-2, eCAP0-2, eQEP0-1
@@ -58,6 +58,7 @@ DEFINE_DEVICE_TYPE(TMS320C6745, tms320c6745_device, "tms320c6745", "Texas Instru
 
 tms320c6745_device::tms320c6745_device(machine_config const &mconfig, char const *tag, device_t *owner, u32 clock) :
 	tms320c674x_device(mconfig, TMS320C6745, tag, owner, clock, address_map_constructor(FUNC(tms320c6745_device::internal_map), this), 0x0070'0000, 0x00),
+	m_pllc(*this, "pllc"),
 	m_psc(*this, "psc%u", 0U),
 	m_timer(*this, "timer%u", 0U),
 	m_spi(*this, "spi%u", 0U),
@@ -71,6 +72,9 @@ tms320c6745_device::tms320c6745_device(machine_config const &mconfig, char const
 
 void tms320c6745_device::device_add_mconfig(machine_config &config)
 {
+	TMS320C6745_PLLC(config, m_pllc, clock());
+	m_pllc->sysclk1().set([this] (u32 data) { set_clock_scale(double(data) / unscaled_clock()); });
+
 	TMS320C6745_PSC(config, m_psc[0]);
 	TMS320C6745_PSC(config, m_psc[1]);
 
@@ -119,9 +123,6 @@ void tms320c6745_device::device_start()
 {
 	tms320c674x_device::device_start();
 
-	// TODO: follow the PLL0 controller; this is the setting the boot image programs
-	set_clock_scale(25.0 / 2.0);
-
 	save_item(NAME(m_syscfg));
 	save_item(NAME(m_evtflag));
 	save_item(NAME(m_evtmask));
@@ -140,11 +141,12 @@ void tms320c6745_device::device_reset()
 	m_intmux[2] = 0x0f0e'0d0c;
 	m_combined = 0;
 
-	// SYSCFG: REVID, DEVIDR0, BOOTCFG, HOST1CFG
+	// SYSCFG: REVID, DEVIDR0, BOOTCFG, CHIPREVID, HOST1CFG, as on silicon revision 2.1
 	std::fill(std::begin(m_syscfg), std::end(m_syscfg), 0);
 	m_syscfg[0x000 / 4] = 0x4e84'0102;
-	m_syscfg[0x018 / 4] = 0x0b7d'f02f;
+	m_syscfg[0x018 / 4] = 0x9b7d'f02f;
 	m_syscfg[0x020 / 4] = m_boot_pins;
+	m_syscfg[0x024 / 4] = 3;
 	m_syscfg[0x044 / 4] = 0x0070'0001;
 }
 
@@ -245,6 +247,7 @@ void tms320c6745_device::internal_map(address_map &map)
 	map(0x0180'0000, 0x0180'0fff).m(FUNC(tms320c6745_device::intc_map));
 	map(0x01c0'0000, 0x01c0'7fff).m(m_edma, FUNC(tms320c6745_edma_device::map));
 	map(0x01c1'0000, 0x01c1'0fff).m(m_psc[0], FUNC(tms320c6745_psc_device::map));
+	map(0x01c1'1000, 0x01c1'1fff).m(m_pllc, FUNC(tms320c6745_pllc_device::map));
 	// undocumented security block: the ROM boot loader takes unsigned AIS images only when bits 2:0 read 3
 	map(0x01c1'3010, 0x01c1'3013).lr32(NAME([] () -> u32 { return 3; }));
 	// SYSCFG, storage only
@@ -254,6 +257,7 @@ void tms320c6745_device::internal_map(address_map &map)
 	map(0x01c1'4000, 0x01c1'4003).nopw(); // REVID
 	map(0x01c1'4018, 0x01c1'401b).nopw(); // DEVIDR0
 	map(0x01c1'4020, 0x01c1'4023).nopw(); // BOOTCFG
+	map(0x01c1'4024, 0x01c1'4027).nopw(); // CHIPREVID
 	map(0x01c2'0000, 0x01c2'0fff).m(m_timer[0], FUNC(tms320c6745_timer_device::map));
 	map(0x01c2'1000, 0x01c2'1fff).m(m_timer[1], FUNC(tms320c6745_timer_device::map));
 	map(0x01c2'2000, 0x01c2'2fff).m(m_i2c[0], FUNC(tms320c6745_i2c_device::map));

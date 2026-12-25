@@ -146,8 +146,8 @@ bool tms320c6745_i2c_device::count_done()
 
 void tms320c6745_i2c_device::str_w(u32 data)
 {
-	// write 1 to clear; ICXRDY and ICRRDY follow ICDXR and ICDRR (firmware
-	// clears NACK with a read-modify-write of ICSTR, then waits for them)
+	// write 1 to clear; ICXRDY and ICRRDY follow ICDXR and ICDRR, so
+	// clearing another flag with a read-modify-write leaves them alone
 	m_reg[ICSTR] &= ~(data & (AL | NACK | ARDY | SCD));
 	update_irq();
 }

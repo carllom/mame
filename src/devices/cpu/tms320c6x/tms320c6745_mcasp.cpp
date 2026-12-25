@@ -20,9 +20,7 @@
     Releasing the transmit serializers from reset (XSRCLR) empties their
     buffers and raises AXEVT at once, and releasing the state machine
     (XSMRST) moves XBUF to the shift registers and raises it again, so two
-    words are taken before the frame sync starts. Software that primes its
-    DMA with one frame relies on this: without the shift register stage,
-    its left and right channels come out a slot apart.
+    words are taken before the frame sync starts.
 
     TODO:
     - separate receive timing (ASYNC), external clocks and frame syncs

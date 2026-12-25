@@ -3132,6 +3132,8 @@ if CPUS["TMS320C6X"] then
 		MAME_DIR .. "src/devices/cpu/tms320c6x/tms320c674xlb.ipp",
 		MAME_DIR .. "src/devices/cpu/tms320c6x/tms320c6745.cpp",
 		MAME_DIR .. "src/devices/cpu/tms320c6x/tms320c6745.h",
+		MAME_DIR .. "src/devices/cpu/tms320c6x/tms320c6745_pllc.cpp",
+		MAME_DIR .. "src/devices/cpu/tms320c6x/tms320c6745_pllc.h",
 		MAME_DIR .. "src/devices/cpu/tms320c6x/tms320c6745_psc.cpp",
 		MAME_DIR .. "src/devices/cpu/tms320c6x/tms320c6745_psc.h",
 		MAME_DIR .. "src/devices/cpu/tms320c6x/tms320c6745_timer.cpp",
