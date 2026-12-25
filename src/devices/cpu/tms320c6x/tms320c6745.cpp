@@ -224,7 +224,7 @@ void tms320c6745_device::intc_map(address_map &map)
 
 ROM_START(tms320c6745)
 	ROM_REGION32_LE(0x100000, "bootrom", 0)
-	ROM_LOAD("c6745_bootrom.bin", 0x000000, 0x100000, CRC(23f8b215) SHA1(e797d4c123b3589dbb10b65dfe5b1f4729404f3a))
+	ROM_LOAD("d800k005.bin", 0x000000, 0x100000, CRC(23f8b215) SHA1(e797d4c123b3589dbb10b65dfe5b1f4729404f3a))
 ROM_END
 
 tiny_rom_entry const *tms320c6745_device::device_rom_region() const
