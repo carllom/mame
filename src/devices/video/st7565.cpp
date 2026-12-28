@@ -1,8 +1,10 @@
 // license:BSD-3-Clause
-// copyright-holders:Carl Lom
+// copyright-holders:Carl Lom, Felipe Sanches, Sandro Ronco
 /***************************************************************************
 
     Sitronix ST7565 65 x 132 dot matrix LCD controller/driver
+
+    Replaces the NT7534 device by Felipe Sanches and Sandro Ronco.
 
     Also covers the command-compatible ST7565R/ST7567, Novatek NT7534 and
     similar parts. The bus interface (parallel or serial) is up to the

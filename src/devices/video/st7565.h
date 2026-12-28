@@ -1,5 +1,5 @@
 // license:BSD-3-Clause
-// copyright-holders:Carl Lom
+// copyright-holders:Carl Lom, Felipe Sanches, Sandro Ronco
 #ifndef MAME_VIDEO_ST7565_H
 #define MAME_VIDEO_ST7565_H
 
