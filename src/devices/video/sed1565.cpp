@@ -232,7 +232,7 @@ u32 sed1565_device_base::screen_update(screen_device &screen, bitmap_ind16 &bitm
 	for (int y = cliprect.top(); y <= bottom; y++)
 	{
 		// common driver y shows display line (start line + y), scanned in either direction; the last one shows the icons
-		u32 const com = m_com_reverse ? (63 - (y & 63)) : (y & 63);
+		u32 const com = (m_com_reverse ? ~y : y) & 63;
 		u32 const line = (y >= 64) ? 64 : ((com + m_start_line) & 63);
 		u8 const *const row = &m_ram[(line >> 3) * COLUMNS];
 		u16 *const dst = &bitmap.pix(y);

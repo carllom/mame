@@ -8,6 +8,8 @@
 class sed1565_device_base : public device_t
 {
 public:
+	static constexpr feature_type imperfect_features() { return feature::GRAPHICS; }
+
 	// A0 selects command/status (0) or display data (1)
 	void write(offs_t offset, u8 data);
 	u8 read(offs_t offset);
