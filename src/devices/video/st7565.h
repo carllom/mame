@@ -29,6 +29,11 @@ protected:
 	virtual void device_start() override ATTR_COLD;
 	virtual void device_reset() override ATTR_COLD;
 
+	// commands that aren't in the ST7565 set
+	virtual void extended_command(u8 data);
+
+	u8 m_pending;       // command waiting for its second byte
+
 private:
 	static constexpr u32 COLUMNS = 132;
 	static constexpr u32 PAGES = 9;
@@ -41,7 +46,6 @@ private:
 	u8 m_column;
 	u8 m_rmw_column;
 	u8 m_start_line;
-	u8 m_pending;       // command waiting for its second byte
 	u8 m_volume;
 	u8 m_power;
 	u8 m_bus_holder;    // display data reads come through this latch
@@ -58,6 +62,10 @@ class nt7534_device : public st7565_device
 {
 public:
 	nt7534_device(machine_config const &mconfig, char const *tag, device_t *owner, u32 clock = 0);
+
+protected:
+	// st7565_device implementation
+	virtual void extended_command(u8 data) override;
 };
 
 DECLARE_DEVICE_TYPE(ST7565, st7565_device)

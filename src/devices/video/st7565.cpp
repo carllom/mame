@@ -6,15 +6,18 @@
 
     Replaces the NT7534 device by Felipe Sanches and Sandro Ronco.
 
-    Also covers the command-compatible ST7565R/ST7567, Novatek NT7534 and
-    similar parts. The bus interface (parallel or serial) is up to the
-    host, which writes commands and display data a byte at a time, and
-    with a parallel interface can read the status and display data.
+    Also covers the command-compatible ST7565R/ST7567 and similar parts.
+    The Novatek NT7534 adds partial display, N-line inversion and clock
+    commands. The bus interface (parallel or serial) is up to the host,
+    which writes commands and display data a byte at a time, and with a
+    parallel interface can read the status and display data.
 
     TODO:
     - contrast, bias and power control effects, power save
     - the static indicator
     - the busy flag (processing is instant)
+    - the ADC status bit of the ST7565R/ST7567, which has the opposite polarity
+    - the NT7534's partial display
 
 ***************************************************************************/
 
@@ -114,8 +117,8 @@ u8 st7565_device::read(offs_t offset)
 
 u8 st7565_device::status_r()
 {
-	// processing is instant, so BUSY is only set with RESET
-	return (m_adc_reverse ? 0x40 : 0x00) | (m_display_on ? 0x00 : 0x20) | (m_reset ? 0x90 : 0x00);
+	// processing is instant, so BUSY is only set with RESET; ADC is set for the normal direction
+	return (m_adc_reverse ? 0x00 : 0x40) | (m_display_on ? 0x00 : 0x20) | (m_reset ? 0x90 : 0x00);
 }
 
 void st7565_device::data_w(u8 data)
@@ -196,9 +199,27 @@ void st7565_device::control_w(u8 data)
 	case 0xee: m_rmw = false; m_column = m_rmw_column; break;
 	case 0xe2: internal_reset(); break;
 	case 0xe3: break; // NOP
-	default:
-		logerror("unknown command %02x\n", data);
-		break;
+	default: extended_command(data); break;
+	}
+}
+
+void st7565_device::extended_command(u8 data)
+{
+	logerror("unknown command %02x\n", data);
+}
+
+void nt7534_device::extended_command(u8 data)
+{
+	switch (data)
+	{
+	case 0x30: case 0x31: case 0x32: case 0x33: case 0x34: case 0x35: case 0x36: case 0x37: break; // partial display duty
+	case 0x38: case 0x39: case 0x3a: case 0x3b: case 0x3c: case 0x3d: case 0x3e: case 0x3f: break; // partial display bias
+	case 0x82: case 0x83: break; // partial display mode
+	case 0x84: break; // N-line inversion off
+	case 0xe4: case 0xe5: break; // oscillator frequency
+	case 0xf0: break; // test mode reset
+	case 0x85: case 0xd3: case 0xe6: m_pending = data; break; // N-line inversion, partial start line, DC/DC clock
+	default: st7565_device::extended_command(data); break;
 	}
 }
 
