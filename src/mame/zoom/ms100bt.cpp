@@ -75,7 +75,7 @@
 #include "machine/generic_spi_flash.h"
 #include "sound/pcm5101.h"
 #include "sound/wm8782.h"
-#include "video/st7565.h"
+#include "video/sed1565.h"
 
 #include "emupal.h"
 #include "screen.h"

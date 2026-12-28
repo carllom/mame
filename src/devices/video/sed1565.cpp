@@ -2,25 +2,26 @@
 // copyright-holders:Carl Lom, Felipe Sanches, Sandro Ronco
 /***************************************************************************
 
-    Sitronix ST7565 65 x 132 dot matrix LCD controller/driver
+    Epson SED1565 series 65 x 132 dot matrix LCD controller/drivers
 
-    Also covers the command-compatible ST7565R/ST7567 and similar parts.
-    The Novatek NT7534 adds partial display, N-line inversion and clock
-    commands. The bus interface (parallel or serial) is up to the host,
-    which writes commands and display data a byte at a time, and with a
-    parallel interface can read the status and display data.
+    The Sitronix ST7565 has the same commands as the SED1565. The Novatek
+    NT7534 adds partial display, N-line inversion and clock commands. The
+    bus interface (parallel or serial) is up to the host, which writes
+    commands and display data a byte at a time, and with a parallel
+    interface can read the status and display data.
 
     TODO:
     - contrast, bias and power control effects, power save
     - the static indicator
     - the busy flag (processing is instant)
-    - the ADC status bit of the ST7565R/ST7567, which has the opposite polarity
+    - the ST7565R and ST7567, which have a booster ratio command and the
+      opposite polarity for the ADC status bit
     - the NT7534's partial display
 
 ***************************************************************************/
 
 #include "emu.h"
-#include "st7565.h"
+#include "sed1565.h"
 
 #include "screen.h"
 
@@ -31,12 +32,7 @@ DEFINE_DEVICE_TYPE(ST7565, st7565_device, "st7565", "Sitronix ST7565 LCD control
 DEFINE_DEVICE_TYPE(NT7534, nt7534_device, "nt7534", "Novatek NT7534 LCD controller")
 
 
-st7565_device::st7565_device(machine_config const &mconfig, char const *tag, device_t *owner, u32 clock) :
-	st7565_device(mconfig, ST7565, tag, owner, clock)
-{
-}
-
-st7565_device::st7565_device(machine_config const &mconfig, device_type type, char const *tag, device_t *owner, u32 clock) :
+sed1565_device_base::sed1565_device_base(machine_config const &mconfig, device_type type, char const *tag, device_t *owner, u32 clock) :
 	device_t(mconfig, type, tag, owner, clock),
 	m_ram{},
 	m_rmw_column(0),
@@ -45,12 +41,17 @@ st7565_device::st7565_device(machine_config const &mconfig, device_type type, ch
 {
 }
 
-nt7534_device::nt7534_device(machine_config const &mconfig, char const *tag, device_t *owner, u32 clock) :
-	st7565_device(mconfig, NT7534, tag, owner, clock)
+st7565_device::st7565_device(machine_config const &mconfig, char const *tag, device_t *owner, u32 clock) :
+	sed1565_device_base(mconfig, ST7565, tag, owner, clock)
 {
 }
 
-void st7565_device::device_start()
+nt7534_device::nt7534_device(machine_config const &mconfig, char const *tag, device_t *owner, u32 clock) :
+	sed1565_device_base(mconfig, NT7534, tag, owner, clock)
+{
+}
+
+void sed1565_device_base::device_start()
 {
 	save_item(NAME(m_ram));
 	save_item(NAME(m_page));
@@ -70,7 +71,7 @@ void st7565_device::device_start()
 	save_item(NAME(m_reset));
 }
 
-void st7565_device::device_reset()
+void sed1565_device_base::device_reset()
 {
 	// /RES initialises everything the reset command does and more; display RAM keeps its contents
 	m_display_on = false;
@@ -81,7 +82,7 @@ void st7565_device::device_reset()
 	internal_reset();
 }
 
-void st7565_device::internal_reset()
+void sed1565_device_base::internal_reset()
 {
 	m_rmw = false;
 	m_start_line = 0;
@@ -92,7 +93,7 @@ void st7565_device::internal_reset()
 	m_volume = 0x20;
 }
 
-void st7565_device::reset_w(int state)
+void sed1565_device_base::reset_w(int state)
 {
 	// /RES is active low
 	if (!state && !m_reset)
@@ -100,7 +101,7 @@ void st7565_device::reset_w(int state)
 	m_reset = !state;
 }
 
-void st7565_device::write(offs_t offset, u8 data)
+void sed1565_device_base::write(offs_t offset, u8 data)
 {
 	if (BIT(offset, 0))
 		data_w(data);
@@ -108,18 +109,18 @@ void st7565_device::write(offs_t offset, u8 data)
 		control_w(data);
 }
 
-u8 st7565_device::read(offs_t offset)
+u8 sed1565_device_base::read(offs_t offset)
 {
 	return BIT(offset, 0) ? data_r() : status_r();
 }
 
-u8 st7565_device::status_r()
+u8 sed1565_device_base::status_r()
 {
 	// processing is instant, so BUSY is only set with RESET; ADC is set for the normal direction
 	return (m_adc_reverse ? 0x00 : 0x40) | (m_display_on ? 0x00 : 0x20) | (m_reset ? 0x90 : 0x00);
 }
 
-void st7565_device::data_w(u8 data)
+void sed1565_device_base::data_w(u8 data)
 {
 	if (m_reset)
 		return;
@@ -130,7 +131,7 @@ void st7565_device::data_w(u8 data)
 		m_column++;
 }
 
-u8 st7565_device::data_r()
+u8 sed1565_device_base::data_r()
 {
 	// the bus holder gives the data the previous access left in it, so a dummy read follows an address set or a write
 	u8 const data = m_bus_holder;
@@ -143,7 +144,7 @@ u8 st7565_device::data_r()
 	return data;
 }
 
-void st7565_device::control_w(u8 data)
+void sed1565_device_base::control_w(u8 data)
 {
 	if (m_reset)
 		return;
@@ -154,7 +155,6 @@ void st7565_device::control_w(u8 data)
 		switch (m_pending)
 		{
 		case 0x81: m_volume = data & 0x3f; break;
-		case 0xf8: break; // booster ratio
 		case 0xad: break; // static indicator register
 		}
 		m_pending = 0;
@@ -192,7 +192,7 @@ void st7565_device::control_w(u8 data)
 	case 0xa4: case 0xa5: m_all_on = BIT(data, 0); break;
 	case 0xa6: case 0xa7: m_inverse = BIT(data, 0); break;
 	case 0xac: break; // static indicator off
-	case 0x81: case 0xf8: case 0xad: m_pending = data; break; // static indicator on takes its register next
+	case 0x81: case 0xad: m_pending = data; break; // static indicator on takes its register next
 	case 0xe0: m_rmw = true; m_rmw_column = m_column; break;
 	case 0xee: m_rmw = false; m_column = m_rmw_column; break;
 	case 0xe2: internal_reset(); break;
@@ -201,7 +201,7 @@ void st7565_device::control_w(u8 data)
 	}
 }
 
-void st7565_device::extended_command(u8 data)
+void sed1565_device_base::extended_command(u8 data)
 {
 	logerror("unknown command %02x\n", data);
 }
@@ -217,11 +217,11 @@ void nt7534_device::extended_command(u8 data)
 	case 0xe4: case 0xe5: break; // oscillator frequency
 	case 0xf0: break; // test mode reset
 	case 0x85: case 0xd3: case 0xe6: m_pending = data; break; // N-line inversion, partial start line, DC/DC clock
-	default: st7565_device::extended_command(data); break;
+	default: sed1565_device_base::extended_command(data); break;
 	}
 }
 
-u32 st7565_device::screen_update(screen_device &screen, bitmap_ind16 &bitmap, rectangle const &cliprect)
+u32 sed1565_device_base::screen_update(screen_device &screen, bitmap_ind16 &bitmap, rectangle const &cliprect)
 {
 	bitmap.fill(0, cliprect);
 	if (!m_display_on || m_reset)

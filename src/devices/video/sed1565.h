@@ -1,15 +1,13 @@
 // license:BSD-3-Clause
 // copyright-holders:Carl Lom, Felipe Sanches, Sandro Ronco
-#ifndef MAME_VIDEO_ST7565_H
-#define MAME_VIDEO_ST7565_H
+#ifndef MAME_VIDEO_SED1565_H
+#define MAME_VIDEO_SED1565_H
 
 #pragma once
 
-class st7565_device : public device_t
+class sed1565_device_base : public device_t
 {
 public:
-	st7565_device(machine_config const &mconfig, char const *tag, device_t *owner, u32 clock = 0);
-
 	// A0 selects command/status (0) or display data (1)
 	void write(offs_t offset, u8 data);
 	u8 read(offs_t offset);
@@ -23,13 +21,13 @@ public:
 	u32 screen_update(screen_device &screen, bitmap_ind16 &bitmap, rectangle const &cliprect);
 
 protected:
-	st7565_device(machine_config const &mconfig, device_type type, char const *tag, device_t *owner, u32 clock);
+	sed1565_device_base(machine_config const &mconfig, device_type type, char const *tag, device_t *owner, u32 clock);
 
 	// device_t implementation
 	virtual void device_start() override ATTR_COLD;
 	virtual void device_reset() override ATTR_COLD;
 
-	// commands that aren't in the ST7565 set
+	// commands that aren't in the SED1565 set
 	virtual void extended_command(u8 data);
 
 	u8 m_pending;       // command waiting for its second byte
@@ -58,17 +56,23 @@ private:
 	bool m_reset;
 };
 
-class nt7534_device : public st7565_device
+class st7565_device : public sed1565_device_base
+{
+public:
+	st7565_device(machine_config const &mconfig, char const *tag, device_t *owner, u32 clock = 0);
+};
+
+class nt7534_device : public sed1565_device_base
 {
 public:
 	nt7534_device(machine_config const &mconfig, char const *tag, device_t *owner, u32 clock = 0);
 
 protected:
-	// st7565_device implementation
+	// sed1565_device_base implementation
 	virtual void extended_command(u8 data) override;
 };
 
 DECLARE_DEVICE_TYPE(ST7565, st7565_device)
 DECLARE_DEVICE_TYPE(NT7534, nt7534_device)
 
-#endif // MAME_VIDEO_ST7565_H
+#endif // MAME_VIDEO_SED1565_H

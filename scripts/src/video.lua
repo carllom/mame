@@ -1664,6 +1664,18 @@ end
 
 --------------------------------------------------
 --
+--@src/devices/video/sed1565.h,VIDEOS["SED1565"] = true
+--------------------------------------------------
+
+if VIDEOS["SED1565"] then
+	files {
+		MAME_DIR .. "src/devices/video/sed1565.cpp",
+		MAME_DIR .. "src/devices/video/sed1565.h",
+	}
+end
+
+--------------------------------------------------
+--
 --@src/devices/video/sn74s262.h,VIDEOS["SN74S262"] = true
 --------------------------------------------------
 
@@ -1694,18 +1706,6 @@ if VIDEOS["SSD1306"] then
 	files {
 		MAME_DIR .. "src/devices/video/ssd1306.cpp",
 		MAME_DIR .. "src/devices/video/ssd1306.h",
-	}
-end
-
---------------------------------------------------
---
---@src/devices/video/st7565.h,VIDEOS["ST7565"] = true
---------------------------------------------------
-
-if VIDEOS["ST7565"] then
-	files {
-		MAME_DIR .. "src/devices/video/st7565.cpp",
-		MAME_DIR .. "src/devices/video/st7565.h",
 	}
 end
 
