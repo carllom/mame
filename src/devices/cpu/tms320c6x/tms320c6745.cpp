@@ -41,7 +41,8 @@
     TODO:
     - exception combiner, powerdown controller, EMC and cache control
     - EDMA3 transfer controllers, McASP AFIFOs
-    - RTC, UART0-2, MPU1-2, eHRPWM0-2, eCAP0-2, eQEP0-1
+    - UART0-2, eHRPWM0-2, eCAP0-2, eQEP0-1, MPU2
+    - EMAC/MDIO, MMC/SD, USB0, PRUSS
     - EMIFA and EMIFB controllers (the host maps the external memory)
     - SYSCFG pin multiplexing and write protection (KICK0R/KICK1R)
 
