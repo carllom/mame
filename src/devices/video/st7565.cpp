@@ -4,8 +4,6 @@
 
     Sitronix ST7565 65 x 132 dot matrix LCD controller/driver
 
-    Replaces the NT7534 device by Felipe Sanches and Sandro Ronco.
-
     Also covers the command-compatible ST7565R/ST7567 and similar parts.
     The Novatek NT7534 adds partial display, N-line inversion and clock
     commands. The bus interface (parallel or serial) is up to the host,
